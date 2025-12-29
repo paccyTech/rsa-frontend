@@ -2,53 +2,22 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
-  Award,
+  ChevronDown,
+  ClipboardList,
   Clock3,
+  Eye,
   Gauge,
   Loader2,
-  Target,
+  Star,
   Users,
-  Zap,
 } from 'lucide-react';
 import { useAuth } from '../../../context/auth-context';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
-type VelocityPoint = {
-  date: string;
-  label: string;
-  completed: number;
-};
-
-type WorkloadSlice = {
-  status: 'todo' | 'in_progress' | 'review' | 'done';
-  count: number;
-};
-
-type PrioritySlice = {
-  priority: 'urgent' | 'high' | 'medium' | 'low';
-  completed: number;
-};
-
-type LeaderboardRow = {
-  id: string;
-  name: string;
-  completedRecent: number;
-  open: number;
-  inReview: number;
-};
-
-type EngineerFocus = {
-  nextDue: {
-    id: string;
-    title: string;
-    status: string;
-    dueDate: string | null;
-  } | null;
-};
-
+type VelocityPoint = { date: string; label: string; completed: number };
+type WorkloadSlice = { status: 'todo' | 'in_progress' | 'review' | 'done'; count: number };
 type PerformanceSummary = {
   completed7d: number;
   avgCycleTimeDays: number | null;
@@ -56,318 +25,217 @@ type PerformanceSummary = {
   overdueCount: number;
   urgentCount: number;
 };
-
 type PerformanceResponse = {
-  role: 'admin' | 'project_manager' | 'engineer';
+  role: string;
   range: { start: string; end: string };
   summary: PerformanceSummary;
-  quality: {
-    reviewPending: number;
-    overdue: number;
-    urgent: number;
-  };
+  quality: { reviewPending: number; overdue: number; urgent: number };
   velocityTrend: VelocityPoint[];
   workloadBreakdown: WorkloadSlice[];
-  priorityFlow: PrioritySlice[];
-  teamLeaderboard: LeaderboardRow[];
-  engineerFocus: EngineerFocus | null;
+  priorityFlow: { priority: string; completed: number }[];
+  teamLeaderboard: { id: string; name: string; completedRecent: number; open: number; inReview: number }[];
+  engineerFocus: { nextDue: { id: string; title: string; status: string; dueDate: string | null } | null } | null;
 };
 
-const statusCopy: Record<WorkloadSlice['status'], { label: string; tone: string }> = {
-  todo: { label: 'To do', tone: 'bg-slate-100 text-slate-600' },
-  in_progress: { label: 'In progress', tone: 'bg-sky-100 text-sky-600' },
-  review: { label: 'In review', tone: 'bg-amber-100 text-amber-600' },
-  done: { label: 'Done', tone: 'bg-emerald-100 text-emerald-600' },
+type ProjectOption = { id: string; name: string; code: string | null };
+
+const STATUS_META: Record<WorkloadSlice['status'], { label: string; tone: string }> = {
+  todo: { label: 'Pending', tone: 'text-slate-600' },
+  in_progress: { label: 'Started', tone: 'text-slate-600' },
+  review: { label: 'In review', tone: 'text-slate-600' },
+  done: { label: 'Done', tone: 'text-emerald-600' },
 };
 
-const priorityCopy: Record<PrioritySlice['priority'], { label: string; tone: string }> = {
-  urgent: { label: 'Urgent', tone: 'bg-rose-100 text-rose-600' },
-  high: { label: 'High', tone: 'bg-orange-100 text-orange-600' },
-  medium: { label: 'Medium', tone: 'bg-indigo-100 text-indigo-600' },
-  low: { label: 'Low', tone: 'bg-slate-100 text-slate-600' },
+const formatNumber = (value: number) => new Intl.NumberFormat('en-US').format(value);
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+const msPerDay = 1000 * 60 * 60 * 24;
+
+const formatRange = (start?: string, end?: string) => {
+  if (!start || !end) return '—';
+  const startDate = new Date(start);
+  const endDate = new Date(end);
+  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return '—';
+  const opts: Intl.DateTimeFormatOptions = {
+    month: 'short',
+    day: 'numeric',
+    year: startDate.getFullYear() !== endDate.getFullYear() ? 'numeric' : undefined,
+  };
+  return `${startDate.toLocaleDateString(undefined, opts)} – ${endDate.toLocaleDateString(undefined, opts)}`;
 };
 
-const formatRange = (start: string, end: string) => {
-  const startDate = start ? new Date(start) : null;
-  const endDate = end ? new Date(end) : null;
-  if (!startDate || !endDate || Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
-    return 'Last seven days';
-  }
-  const startLabel = startDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  const endLabel = endDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  return `${startLabel} – ${endLabel}`;
-};
-
-const VelocityChart = ({ data }: { data: VelocityPoint[] }) => {
-  if (!data.length) {
-    return <p className="text-sm text-slate-500">No completed work captured during this window.</p>;
-  }
-
-  const width = 520;
-  const height = 200;
-  const paddingX = 24;
-  const paddingY = 24;
-  const usableWidth = width - paddingX * 2;
-  const usableHeight = height - paddingY * 2;
-  const maxCompleted = Math.max(...data.map((point) => point.completed), 1);
-
-  const points = data.map((point, index) => {
-    const x = paddingX + (index / Math.max(data.length - 1, 1)) * usableWidth;
-    const y = paddingY + (1 - point.completed / maxCompleted) * usableHeight;
-    return { x, y, label: point.label, value: point.completed };
-  });
-
-  const path = points
-    .map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`)
-    .join(' ');
-
-  const areaPath = `${['M', points[0].x, height - paddingY].join(' ')} L ${path.slice(2)} L ${
-    points[points.length - 1].x
-  } ${height - paddingY} Z`;
+const ProgressDial = ({ percent }: { percent: number }) => {
+  const safe = Number.isFinite(percent) ? clamp(percent, 0, 100) : 0;
+  const radius = 60;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (safe / 100) * circumference;
 
   return (
-    <div className="space-y-4">
+    <div className="relative h-32 w-32">
+      <svg viewBox="0 0 140 140" className="h-full w-full">
+        <circle cx="70" cy="70" r={radius} stroke="#EDF2F7" strokeWidth="12" fill="none" />
+        <circle
+          cx="70"
+          cy="70"
+          r={radius}
+          stroke="#3B82F6"
+          strokeWidth="12"
+          strokeLinecap="round"
+          fill="none"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          transform="rotate(-90 70 70)"
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-3xl font-semibold text-slate-900">{Math.round(safe)}%</span>
+        <span className="text-xs uppercase tracking-wide text-slate-400">complete</span>
+      </div>
+    </div>
+  );
+};
+
+const BurnDownChart = ({ scope, points }: { scope: number; points: VelocityPoint[] }) => {
+  if (!scope || !points.length) {
+    return <p className="text-sm text-slate-500">No burn-down data captured yet.</p>;
+  }
+
+  const denominator = Math.max(points.length - 1, 1);
+  const planned = points.map((_, index) => Math.max(scope - (scope * index) / denominator, 0));
+  let cumulative = 0;
+  const actual = points.map((point) => {
+    cumulative += point.completed;
+    return Math.max(scope - cumulative, 0);
+  });
+
+  const width = 640;
+  const height = 240;
+  const padding = 32;
+  const maxY = Math.max(scope, 1);
+
+  const toPath = (series: number[]) =>
+    series
+      .map((value, index) => {
+        const x = padding + (index / denominator) * (width - padding * 2);
+        const y = padding + ((maxY - value) / maxY) * (height - padding * 2);
+        return `${index === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+      })
+      .join(' ');
+
+  const plannedPath = toPath(planned);
+  const actualPath = toPath(actual);
+  const areaPath = `${actualPath} L ${width - padding} ${height - padding} L ${padding} ${height - padding} Z`;
+
+  return (
+    <div className="space-y-6">
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full">
         <defs>
-          <linearGradient id="velocity-gradient" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="#6366F1" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="#6366F1" stopOpacity="0" />
+          <linearGradient id="actual-area" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.35" />
+            <stop offset="100%" stopColor="#0EA5E9" stopOpacity="0" />
           </linearGradient>
         </defs>
         <rect x={0} y={0} width={width} height={height} fill="white" />
-        <path d={areaPath} fill="url(#velocity-gradient)" />
-        <path d={path} fill="none" stroke="#6366F1" strokeWidth={2.4} strokeLinecap="round" />
-        {points.map((point) => (
-          <g key={point.label}>
-            <circle cx={point.x} cy={point.y} r={4} fill="#6366F1" />
-          </g>
-        ))}
-      </svg>
-      <div className="flex items-center justify-between text-xs uppercase tracking-wide text-slate-400">
-        {points.map((point) => (
-          <div key={point.label} className="flex-1 text-center">
-            <p className="font-semibold text-slate-500">{point.label}</p>
-            <p className="mt-1 text-[11px] text-slate-400">{point.value} completed</p>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
-
-const WorkloadMeter = ({ data }: { data: WorkloadSlice[] }) => {
-  const total = data.reduce((acc, slice) => acc + slice.count, 0) || 1;
-  return (
-    <div className="space-y-4">
-      <div className="flex h-3 overflow-hidden rounded-full bg-slate-100">
-        {data.map((slice) => {
-          const width = `${Math.round((slice.count / total) * 100)}%`;
-          return (
-            <div
-              key={slice.status}
-              className={`h-full transition-all ${statusCopy[slice.status].tone}`}
-              style={{ width }}
+        <g stroke="#E2E8F0" strokeWidth={1}>
+          {Array.from({ length: maxY + 1 }, (_, tick) => (
+            <line
+              key={tick}
+              x1={padding}
+              y1={padding + ((maxY - tick) / maxY) * (height - padding * 2)}
+              x2={width - padding}
+              y2={padding + ((maxY - tick) / maxY) * (height - padding * 2)}
+              strokeDasharray="4 4"
             />
-          );
+          ))}
+        </g>
+        <path d={areaPath} fill="url(#actual-area)" />
+        <path d={plannedPath} fill="none" stroke="#CBD5F5" strokeWidth={3} strokeLinecap="round" />
+        <path d={actualPath} fill="none" stroke="#0EA5E9" strokeWidth={3} strokeLinecap="round" />
+        {actual.map((value, index) => {
+          const x = padding + (index / denominator) * (width - padding * 2);
+          const y = padding + ((maxY - value) / maxY) * (height - padding * 2);
+          return <circle key={points[index].label} cx={x} cy={y} r={5} fill="#0EA5E9" />;
         })}
-      </div>
-      <dl className="grid grid-cols-2 gap-3 text-sm text-slate-600 md:grid-cols-4">
-        {data.map((slice) => (
-          <div key={slice.status} className="rounded-2xl border border-slate-200 px-3 py-2">
-            <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              {statusCopy[slice.status].label}
-            </dt>
-            <dd className="mt-1 text-base font-semibold text-slate-800">{slice.count}</dd>
-          </div>
+      </svg>
+      <div className="flex items-center justify-between text-xs text-slate-500">
+        {points.map((point, index) => (
+          <span key={point.label || index} className="flex-1 text-center">
+            {point.label || new Date(point.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+          </span>
         ))}
-      </dl>
-    </div>
-  );
-};
-
-const PriorityPulse = ({ data }: { data: PrioritySlice[] }) => (
-  <div className="space-y-4">
-    <div className="space-y-3">
-      {data.map((slice) => {
-        const max = Math.max(...data.map((item) => item.completed), 1);
-        const width = slice.completed ? `${Math.max((slice.completed / max) * 100, 8)}%` : '8%';
-        return (
-          <div key={slice.priority} className="space-y-1">
-            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-400">
-              <span>{priorityCopy[slice.priority].label}</span>
-              <span className="text-slate-500">{slice.completed}</span>
-            </div>
-            <div className="h-2 rounded-full bg-slate-100">
-              <div
-                className={`h-full rounded-full ${priorityCopy[slice.priority].tone}`}
-                style={{ width }}
-              />
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  </div>
-);
-
-const QualitativePills = ({ summary }: { summary: PerformanceSummary }) => (
-  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-    {[
-      {
-        title: 'Work shipped (7d)',
-        value: summary.completed7d,
-        icon: <Zap className="h-5 w-5 text-violet-500" />,
-        tone: 'bg-violet-50 text-violet-600',
-      },
-      {
-        title: 'Avg cycle time (days)',
-        value: summary.avgCycleTimeDays ?? '—',
-        icon: <Clock3 className="h-5 w-5 text-blue-500" />,
-        tone: 'bg-sky-50 text-sky-600',
-      },
-      {
-        title: 'Urgent items',
-        value: summary.urgentCount,
-        icon: <AlertTriangle className="h-5 w-5 text-rose-500" />,
-        tone: 'bg-rose-50 text-rose-600',
-      },
-    ].map((stat) => (
-      <article key={stat.title} className="rounded-3xl border border-slate-200 p-5 shadow-sm">
-        <div className="flex items-center justify-between">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{stat.title}</p>
-          <span className={`inline-flex h-10 w-10 items-center justify-center rounded-2xl ${stat.tone}`}>
-            {stat.icon}
-          </span>
-        </div>
-        <p className="mt-4 text-3xl font-semibold text-slate-900">{stat.value}</p>
-      </article>
-    ))}
-  </div>
-);
-
-const QualityStack = ({
-  review,
-  overdue,
-  urgent,
-}: {
-  review: number;
-  overdue: number;
-  urgent: number;
-}) => (
-  <div className="rounded-3xl border border-slate-200 p-6 shadow-sm">
-    <header className="flex items-center justify-between">
-      <div>
-        <h2 className="text-lg font-semibold text-slate-900">Quality watchlist</h2>
-        <p className="text-sm text-slate-500">Signals that demand attention before delivery slips.</p>
       </div>
-      <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-        <Activity className="h-3.5 w-3.5" /> realtime pulse
-      </span>
-    </header>
-    <dl className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
-      {[{
-        label: 'Reviews pending',
-        value: review,
-        tone: 'bg-amber-100 text-amber-600',
-      },
-      {
-        label: 'Overdue items',
-        value: overdue,
-        tone: 'bg-rose-100 text-rose-600',
-      },
-      {
-        label: 'Urgent blockers',
-        value: urgent,
-        tone: 'bg-purple-100 text-purple-600',
-      }].map((item) => (
-        <div key={item.label} className="rounded-2xl border border-slate-200 p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{item.label}</p>
-          <p className="mt-3 text-3xl font-semibold text-slate-900">{item.value}</p>
-          <span className={`mt-3 inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${item.tone}`}>
-            {item.value ? 'Action needed' : 'Healthy'}
-          </span>
-        </div>
-      ))}
-    </dl>
-  </div>
-);
-
-const Leaderboard = ({ data }: { data: LeaderboardRow[] }) => (
-  <div className="rounded-3xl border border-slate-200 p-6 shadow-sm">
-    <header className="flex items-center justify-between">
-      <div>
-        <h2 className="text-lg font-semibold">Delivery leaderboard</h2>
-        <p className="text-sm text-slate-500">Who is keeping momentum high this week.</p>
-      </div>
-      <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald-600">
-        <Users className="h-3.5 w-3.5" /> top 6
-      </span>
-    </header>
-    <ul className="mt-6 space-y-3">
-      {data.length === 0 ? (
-        <li className="text-sm text-slate-500">No team data yet. Encourage teams to log work.</li>
-      ) : (
-        data.map((member) => (
-          <li
-            key={member.id}
-            className="flex items-center justify-between rounded-2xl border border-slate-200 px-4 py-3"
-          >
-            <div>
-              <p className="text-sm font-semibold text-slate-900">{member.name || 'Unnamed teammate'}</p>
-              <p className="text-xs text-slate-500">{member.completedRecent} shipped · {member.open} active · {member.inReview} in review</p>
-            </div>
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              {member.completedRecent || 0} pts
-            </span>
-          </li>
-        ))
-      )}
-    </ul>
-  </div>
-);
-
-const EngineerNextUp = ({ focus }: { focus: EngineerFocus }) => {
-  const next = focus.nextDue;
-  return (
-    <div className="rounded-3xl border border-slate-200 p-6 shadow-sm">
-      <header className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-slate-900">Your next delivery</h2>
-        <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-          <Target className="h-3.5 w-3.5" /> focus lane
-        </span>
-      </header>
-      {next ? (
-        <div className="mt-6 space-y-2">
-          <p className="text-sm font-semibold text-slate-900">{next.title}</p>
-          <p className="text-xs uppercase tracking-wide text-slate-400">Status: {next.status.replace(/_/g, ' ')}</p>
-          <div className="rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-500">
-            Due {next.dueDate ? new Date(next.dueDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'soon'}
-          </div>
-        </div>
-      ) : (
-        <p className="mt-6 text-sm text-slate-500">No deadlines on the horizon. Coordinate with your lead to pull new work.</p>
-      )}
     </div>
   );
 };
 
 export default function PerformancePage() {
-  const {
-    user,
-    isAdmin,
-    isProjectManager,
-    isEngineer,
-    isLoading: authLoading,
-    isAuthenticated,
-  } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [performance, setPerformance] = useState<PerformanceResponse | null>(null);
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (authLoading) {
+    if (authLoading) return;
+
+    if (!user) {
+      setProjects([]);
+      setSelectedProjectId(null);
       return;
     }
+
+    const controller = new AbortController();
+
+    const loadProjects = async () => {
+      setProjectsLoading(true);
+      setProjectsError(null);
+      try {
+        const response = await fetch(`${API_BASE}/api/projects`, {
+          credentials: 'include',
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(payload.message || 'Unable to load projects');
+        }
+        const payload = await response.json();
+        const mapped: ProjectOption[] = Array.isArray(payload.data)
+          ? payload.data
+              .filter((project: any) => project?.id !== undefined && project?.id !== null)
+              .map((project: any) => ({
+                id: String(project.id),
+                name: project.name ?? project.code ?? 'Untitled project',
+                code: project.code ?? null,
+              }))
+          : [];
+        setProjects(mapped);
+        setSelectedProjectId((current) => {
+          if (current && mapped.some((project) => project.id === current)) {
+            return current;
+          }
+          if (!current && mapped.length === 1) {
+            return mapped[0].id;
+          }
+          return current ?? null;
+        });
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') return;
+        console.error(err);
+        setProjectsError(err instanceof Error ? err.message : 'Unable to load projects');
+        setProjects([]);
+      } finally {
+        setProjectsLoading(false);
+      }
+    };
+
+    loadProjects();
+    return () => controller.abort();
+  }, [authLoading, user]);
+
+  useEffect(() => {
+    if (authLoading) return;
 
     if (!user) {
       setPerformance(null);
@@ -380,169 +248,393 @@ export default function PerformancePage() {
 
     const controller = new AbortController();
 
-    const fetchPerformance = async () => {
+    const load = async () => {
       setLoading(true);
       setError(null);
-
       try {
-        const response = await fetch(`${API_BASE}/api/dashboard/performance`, {
+        const params = new URLSearchParams();
+        const trimmedId = selectedProjectId?.trim();
+        if (trimmedId) {
+          params.set('projectId', trimmedId);
+        }
+        const response = await fetch(`${API_BASE}/api/dashboard/performance${params.size ? `?${params.toString()}` : ''}`,
+        {
           credentials: 'include',
           signal: controller.signal,
         });
-
         if (!response.ok) {
-          const data = await response.json().catch(() => ({}));
-          throw new Error(data.message || 'Unable to load performance data');
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.message || 'Unable to load performance data');
         }
-
-        const data = await response.json();
-        setPerformance(data.data as PerformanceResponse);
+        const body = await response.json();
+        setPerformance(body.data as PerformanceResponse);
       } catch (err) {
         if ((err as Error).name === 'AbortError') return;
         console.error(err);
-        setError(err instanceof Error ? err.message : 'Unexpected error loading performance metrics');
+        setError(err instanceof Error ? err.message : 'Unable to load performance data');
       } finally {
         setLoading(false);
       }
     };
 
-    fetchPerformance();
+    load();
+    return () => controller.abort();
+  }, [authLoading, isAuthenticated, selectedProjectId, user]);
 
-    return () => {
-      controller.abort();
+  const statusCounts = useMemo(() => {
+    const base = { todo: 0, in_progress: 0, review: 0, done: 0 } as Record<WorkloadSlice['status'], number>;
+    if (!performance) return base;
+    return performance.workloadBreakdown.reduce((acc, slice) => {
+      acc[slice.status] = slice.count;
+      return acc;
+    }, { ...base });
+  }, [performance]);
+
+  const totalScope = useMemo(
+    () => statusCounts.todo + statusCounts.in_progress + statusCounts.review + statusCounts.done,
+    [statusCounts]
+  );
+
+  const progressPercent = useMemo(
+    () => (totalScope ? (statusCounts.done / totalScope) * 100 : 0),
+    [statusCounts.done, totalScope]
+  );
+
+  const cycleStats = useMemo(() => {
+    if (!performance) {
+      return { idealPending: 0, backlog: 0, rangeLabel: '—' };
+    }
+
+    const start = new Date(performance.range.start);
+    const end = new Date(performance.range.end);
+    const safeStart = Number.isNaN(start.getTime()) ? new Date() : start;
+    const safeEnd = Number.isNaN(end.getTime()) ? safeStart : end;
+    const totalDays = Math.max(Math.round((safeEnd.getTime() - safeStart.getTime()) / msPerDay) + 1, 1);
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const current = clamp(today.getTime(), safeStart.getTime(), safeEnd.getTime());
+    const elapsed = clamp(Math.round((current - safeStart.getTime()) / msPerDay), 0, totalDays);
+
+    const idealPending = Math.max(Math.round(totalScope - (totalScope * elapsed) / totalDays), 0);
+    const backlog = Math.max(totalScope - statusCounts.done, 0);
+
+    return {
+      idealPending,
+      backlog,
+      rangeLabel: formatRange(performance.range.start, performance.range.end),
     };
-  }, [authLoading, user, isAuthenticated]);
+  }, [performance, statusCounts.done, totalScope]);
 
-  const workloadData = useMemo(() => {
-    if (!performance) return [] as WorkloadSlice[];
-    const statusOrder: WorkloadSlice['status'][] = ['todo', 'in_progress', 'review', 'done'];
-    const map = new Map(performance.workloadBreakdown.map((slice) => [slice.status, slice.count]));
-    return statusOrder.map((status) => ({ status, count: map.get(status) ?? 0 }));
-  }, [performance]);
+  const breakdownItems = useMemo(
+    () => [
+      { label: "Today's ideal pending", value: cycleStats.idealPending, tone: 'text-emerald-500' },
+      { label: STATUS_META.todo.label, value: statusCounts.todo, tone: STATUS_META.todo.tone },
+      { label: STATUS_META.in_progress.label, value: statusCounts.in_progress, tone: STATUS_META.in_progress.tone },
+      { label: 'Scope', value: totalScope, tone: 'text-slate-700' },
+    ],
+    [cycleStats.idealPending, statusCounts.in_progress, statusCounts.todo, totalScope]
+  );
 
-  const priorityData = useMemo(() => {
-    if (!performance) return [] as PrioritySlice[];
-    const priorityOrder: PrioritySlice['priority'][] = ['urgent', 'high', 'medium', 'low'];
-    const map = new Map(performance.priorityFlow.map((slice) => [slice.priority, slice.completed]));
-    return priorityOrder.map((priority) => ({ priority, completed: map.get(priority) ?? 0 }));
-  }, [performance]);
+  const otherGroups = useMemo(
+    () => [
+      { label: STATUS_META.done.label, value: statusCounts.done },
+      { label: 'Unstarted', value: statusCounts.todo },
+      { label: 'Backlog', value: Math.max(cycleStats.backlog - statusCounts.todo, 0) },
+    ],
+    [cycleStats.backlog, statusCounts.done, statusCounts.todo]
+  );
 
-  if (authLoading) {
+  const trailingBy = useMemo(
+    () => Math.max(statusCounts.todo + statusCounts.in_progress + statusCounts.review - cycleStats.idealPending, 0),
+    [cycleStats.idealPending, statusCounts.in_progress, statusCounts.review, statusCounts.todo]
+  );
+
+  const burnDownPoints = useMemo(() => performance?.velocityTrend ?? [], [performance]);
+
+  const cycleGroups = useMemo(() => {
+    if (!performance) return [] as {
+      heading: string;
+      countLabel: string;
+      accent: string;
+      indicator: string;
+      rows: {
+        title: string;
+        progress: string;
+        meta: string;
+        range: string;
+        stats: { icon: typeof ClipboardList; label: string }[];
+      }[];
+    }[];
+
+    const contributors = performance.teamLeaderboard.length;
+    const active = {
+      heading: 'Active cycle',
+      countLabel: formatNumber(totalScope),
+      accent: 'text-sky-500',
+      indicator: 'bg-sky-100 text-sky-500 border-sky-200',
+      rows: [
+        {
+          title: 'Cycle momentum',
+          progress: `${Math.round(progressPercent)}%`,
+          meta: `In progress ${formatNumber(statusCounts.in_progress)} · In review ${formatNumber(statusCounts.review)}`,
+          range: cycleStats.rangeLabel,
+          stats: [
+            { icon: ClipboardList, label: `${formatNumber(totalScope)} scope` },
+            {
+              icon: Users,
+              label: contributors ? `${formatNumber(contributors)} contributors` : 'No team data',
+            },
+          ],
+        },
+      ],
+    };
+
+    const recent = {
+      heading: 'Completed lately',
+      countLabel: formatNumber(performance.summary.completed7d),
+      accent: 'text-emerald-500',
+      indicator: 'bg-emerald-100 text-emerald-500 border-emerald-200',
+      rows: [
+        {
+          title: 'Shipments last 7 days',
+          progress: formatNumber(performance.summary.completed7d),
+          meta: `Avg cycle ${performance.summary.avgCycleTimeDays ?? '—'} days · Urgent ${formatNumber(
+            performance.summary.urgentCount
+          )}`,
+          range: 'Last 7 days',
+          stats: [
+            { icon: ClipboardList, label: `${formatNumber(performance.summary.reviewCount)} reviews pending` },
+            { icon: Star, label: `${formatNumber(performance.summary.overdueCount)} overdue` },
+          ],
+        },
+      ],
+    };
+
+    return [active, recent];
+  }, [cycleStats.rangeLabel, performance, progressPercent, statusCounts.in_progress, statusCounts.review, totalScope]);
+
+  const selectedProject = useMemo(() => {
+    if (!selectedProjectId) return null;
+    return projects.find((project) => project.id === selectedProjectId) ?? null;
+  }, [projects, selectedProjectId]);
+
+  const headerTitle = useMemo(() => {
+    if (!performance) return 'Delivery cycle';
+    const roleCopy: Record<string, string> = {
+      admin: 'Org-wide delivery cycle',
+      project_manager: 'Project delivery cycle',
+      engineer: 'Your delivery cycle',
+    };
+    if (selectedProject) {
+      const codeSuffix = selectedProject.code ? ` (${selectedProject.code})` : '';
+      return `${selectedProject.name}${codeSuffix} delivery cycle`;
+    }
+    return roleCopy[performance.role] || 'Delivery cycle';
+  }, [performance, selectedProject]);
+
+  const headerDescription = useMemo(() => {
+    if (!performance) {
+      return 'Monitor work momentum and burn-down progress across your current time range.';
+    }
+    const base = `Tracking ${formatNumber(totalScope)} work items across ${cycleStats.rangeLabel.toLowerCase()} with ${formatNumber(
+      performance.summary.completed7d
+    )} shipped in the last week.`;
+    if (selectedProject) {
+      return `${selectedProject.name}: ${base}`;
+    }
+    return base;
+  }, [cycleStats.rangeLabel, performance, selectedProject, totalScope]);
+
+  if (authLoading || loading) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center bg-white">
-        <div className="flex items-center gap-3 rounded-full border border-slate-200 px-5 py-3 text-sm font-medium text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin" /> Verifying your workspace access
+      <main className="flex min-h-screen items-center justify-center bg-white px-6">
+        <div className="flex items-center gap-3 rounded-full border border-slate-200 px-6 py-3 text-sm font-semibold text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin text-emerald-500" /> Loading performance pulse…
         </div>
-      </div>
+      </main>
     );
   }
 
-  if (loading) {
+  if (error) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center bg-white">
-        <div className="flex items-center gap-3 rounded-full border border-slate-200 px-5 py-3 text-sm font-medium text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading live performance signals
+      <main className="flex min-h-screen items-center justify-center bg-white px-6">
+        <div className="max-w-md text-center">
+          <AlertTriangle className="mx-auto h-10 w-10 text-rose-500" />
+          <h1 className="mt-6 text-2xl font-semibold text-slate-900">Performance data unavailable</h1>
+          <p className="mt-3 text-sm text-slate-500">{error}</p>
         </div>
-      </div>
+      </main>
     );
   }
 
-  if (error || !performance) {
+  if (!performance) {
     return (
-      <div className="min-h-[60vh] bg-white">
-        <div className="mx-auto max-w-2xl space-y-4 rounded-3xl border border-rose-200 bg-rose-50/30 px-6 py-10 text-center">
-          <AlertTriangle className="mx-auto h-8 w-8 text-rose-500" />
-          <h1 className="text-xl font-semibold text-rose-700">We couldn’t load performance right now</h1>
-          <p className="text-sm text-rose-600">{error ?? 'Try again shortly.'}</p>
+      <main className="flex min-h-screen items-center justify-center bg-white px-6">
+        <div className="max-w-md text-center">
+          <Gauge className="mx-auto h-10 w-10 text-slate-400" />
+          <h1 className="mt-6 text-2xl font-semibold text-slate-900">No momentum tracked yet</h1>
+          <p className="mt-3 text-sm text-slate-500">Start logging work to unlock delivery analytics.</p>
         </div>
-      </div>
+      </main>
     );
   }
-
-  const rangeLabel = formatRange(performance.range.start, performance.range.end);
-  const roleLabel = isAdmin ? 'Admin' : isProjectManager ? 'Project leadership' : 'Engineer';
 
   return (
-    <div className="space-y-12 bg-white text-slate-900">
-      <header className="space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-2 rounded-full bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-500">
-            <Target className="h-3.5 w-3.5" /> {roleLabel} view
-          </span>
-          <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {rangeLabel}
-          </span>
-        </div>
-        <h1 className="text-3xl font-semibold">Decode performance signals</h1>
-        <p className="max-w-2xl text-sm text-slate-500">
-          Track delivery velocity, looming risk, and focus areas in real time. Data is tailored to your role so you can take the next best action.
-        </p>
-      </header>
-
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
-          <div className="rounded-3xl border border-slate-200 p-6 shadow-sm">
-            <header className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold">Velocity trend</h2>
-                <p className="text-sm text-slate-500">Completed work over the past seven days.</p>
-              </div>
-              <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <Gauge className="h-3.5 w-3.5" /> {performance.summary.completed7d} shipped
-              </span>
-            </header>
-            <div className="mt-6">
-              <VelocityChart data={performance.velocityTrend} />
+    <main className="min-h-screen bg-white px-6 pb-16 pt-8">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10">
+        <header className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-6">
+            <ProgressDial percent={progressPercent} />
+            <div>
+              <p className="text-sm font-semibold uppercase tracking-wide text-sky-500">Currently active cycle</p>
+              <h1 className="mt-2 text-2xl font-semibold text-slate-900">{headerTitle}</h1>
+              <p className="mt-3 max-w-md text-sm text-slate-500">{headerDescription}</p>
             </div>
           </div>
-
-          <QualitativePills summary={performance.summary} />
-
-          <div className="rounded-3xl border border-slate-200 p-6 shadow-sm">
-            <header className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold">Workload mix</h2>
-                <p className="text-sm text-slate-500">How the current queue is distributed by status.</p>
+          <div className="flex flex-col items-start gap-3 text-sm text-slate-500 sm:items-end">
+            <div className="flex w-full flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+              <label className="text-xs font-semibold uppercase tracking-wide text-slate-400">Project focus</label>
+              <div className="relative inline-flex">
+                <select
+                  value={selectedProjectId ?? ''}
+                  onChange={(event) => {
+                    const { value } = event.target;
+                    setSelectedProjectId(value || null);
+                  }}
+                  disabled={projectsLoading || !projects.length}
+                  className="appearance-none rounded-full border border-slate-200 px-4 py-2 pr-9 text-sm font-semibold text-slate-600 transition focus:border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:cursor-not-allowed disabled:text-slate-400"
+                >
+                  <option value="">All projects</option>
+                  {projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                      {project.code ? ` (${project.code})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                {projectsLoading && (
+                  <Loader2 className="pointer-events-none absolute right-10 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-sky-400" />
+                )}
               </div>
-              <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <Activity className="h-3.5 w-3.5" /> realtime mix
-              </span>
-            </header>
-            <div className="mt-6">
-              <WorkloadMeter data={workloadData} />
             </div>
+            {projectsError ? (
+              <p className="text-xs font-semibold text-rose-500">{projectsError}</p>
+            ) : null}
+            <div className="flex items-center gap-2">
+              <button className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-500 transition hover:border-slate-300">
+                Export cycle report
+              </button>
+              <button className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-500 transition hover:border-slate-300">
+                Share dashboard
+              </button>
+            </div>
+            <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <Clock3 className="h-3.5 w-3.5" /> {cycleStats.rangeLabel}
+            </span>
           </div>
+        </header>
 
-          <div className="rounded-3xl border border-slate-200 p-6 shadow-sm">
-            <header className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold">Priority pulse</h2>
-                <p className="text-sm text-slate-500">Recently completed work by priority band.</p>
+        <section className="grid gap-8 lg:grid-cols-[300px_auto]">
+          <aside className="space-y-6">
+            <div className="space-y-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Breakdown of this cycle’s work items</p>
+              <p className="text-sm font-semibold text-rose-500">Trailing by {formatNumber(trailingBy)} work items</p>
+              <dl className="space-y-3">
+                {breakdownItems.map((item) => (
+                  <div
+                    key={item.label}
+                    className="flex items-center justify-between rounded-2xl border border-slate-200 px-4 py-3"
+                  >
+                    <dt className="text-sm text-slate-500">{item.label}</dt>
+                    <dd className={`text-base font-semibold ${item.tone}`}>{formatNumber(item.value)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+
+            <div className="space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Other stategroups</p>
+              <ul className="space-y-2 text-sm text-slate-600">
+                {otherGroups.map((group) => (
+                  <li
+                    key={group.label}
+                    className="flex items-center justify-between rounded-2xl border border-slate-200 px-4 py-3"
+                  >
+                    <span>{group.label}</span>
+                    <span className="font-semibold text-slate-900">{formatNumber(group.value)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </aside>
+
+          <article className="space-y-6">
+            <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <h2 className="text-xl font-semibold text-slate-900">Work Items by stategroups on chart</h2>
+              <div className="flex items-center gap-2">
+                <button className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-500 transition hover:border-slate-300">
+                  Burn-down <ChevronDown className="h-4 w-4" />
+                </button>
+                <button className="inline-flex items-center justify-center rounded-full border border-slate-200 p-2 text-slate-500 transition hover:border-slate-300">
+                  <Eye className="h-4 w-4" />
+                </button>
               </div>
-              <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <Award className="h-3.5 w-3.5" /> outcomes
-              </span>
             </header>
-            <div className="mt-6">
-              <PriorityPulse data={priorityData} />
+            <div className="rounded-3xl border border-slate-200 bg-slate-50 p-6">
+              <BurnDownChart scope={totalScope} points={burnDownPoints} />
             </div>
+          </article>
+        </section>
+
+        <section className="space-y-4">
+          <h2 className="text-lg font-semibold text-slate-900">Cycle timeline</h2>
+          <div className="space-y-3">
+            {cycleGroups.map((group) => (
+              <div key={group.heading} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                <div className="flex items-center justify-between px-5 py-4">
+                  <div className="flex items-center gap-3">
+                    <span className={`inline-flex h-8 w-8 items-center justify-center rounded-full border text-xs font-semibold uppercase tracking-wide ${group.indicator}`}>
+                      {group.countLabel}
+                    </span>
+                    <p className="text-sm font-semibold text-slate-900">
+                      <span className={group.accent}>{group.heading}</span>
+                    </p>
+                  </div>
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                </div>
+
+                <div className="divide-y divide-slate-100 bg-white">
+                  {group.rows.map((row) => (
+                    <div key={row.title} className="grid gap-4 px-5 py-4 sm:grid-cols-[auto_1fr_auto] sm:items-center">
+                      <div className="flex items-center gap-3">
+                        <span className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-xs font-semibold text-slate-500">
+                          {row.progress}
+                        </span>
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">{row.title}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-400">
+                            <span>{row.meta}</span>
+                            {row.stats.map((stat) => (
+                              <span key={stat.label} className="inline-flex items-center gap-1 text-slate-500">
+                                <stat.icon className="h-3.5 w-3.5" /> {stat.label}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        {row.range}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
-        </div>
-
-        <aside className="space-y-6">
-          <QualityStack
-            review={performance.quality.reviewPending}
-            overdue={performance.quality.overdue}
-            urgent={performance.quality.urgent}
-          />
-
-          {isEngineer && performance.engineerFocus ? (
-            <EngineerNextUp focus={performance.engineerFocus} />
-          ) : (
-            <Leaderboard data={performance.teamLeaderboard} />
-          )}
-        </aside>
-      </section>
-    </div>
+        </section>
+      </div>
+    </main>
   );
 }

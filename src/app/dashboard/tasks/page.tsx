@@ -11,12 +11,16 @@ import {
   ClipboardList,
   Columns,
   Download,
+  FileText,
   FlagTriangleRight,
   Loader2,
+  MessageSquareText,
+  Paperclip,
   Pencil,
   Plus,
   Target,
   ThermometerSun,
+  UploadCloud,
   UserRound,
   X,
 } from 'lucide-react';
@@ -96,6 +100,24 @@ type TaskStatusRequest = {
   requester_last_name?: string | null;
   approver_first_name?: string | null;
   approver_last_name?: string | null;
+};
+
+type TaskDocumentVersion = {
+  id: string;
+  version: number | null;
+  fileName: string | null;
+  fileMime: string | null;
+  fileSize: number | null;
+  uploadedAt: string | null;
+};
+
+type TaskDocument = {
+  id: string;
+  title: string;
+  description?: string | null;
+  category?: string | null;
+  createdAt?: string | null;
+  latestVersion: TaskDocumentVersion | null;
 };
 
 type ProjectApi = {
@@ -226,6 +248,58 @@ const statusIconMap: Record<TaskStatus, { Icon: LucideIcon; color: string }> = {
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
+const formatFileSize = (value?: number | string | null) => {
+  if (value === null || value === undefined) return null;
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let index = 0;
+  let size = numeric;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
+  }
+  const precision = size >= 10 || index === 0 ? 0 : 1;
+  return `${size.toFixed(precision)} ${units[index]}`;
+};
+
+const formatTimestamp = (input?: string | null) => {
+  if (!input) return null;
+  const date = new Date(input);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString();
+};
+
+const mapTaskDocumentFromApi = (document: any): TaskDocument => {
+  const latestRaw = document?.latest_version ?? document?.latestVersion ?? null;
+
+  const normalizeFileSize = (value: unknown): number | null => {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  return {
+    id: document.id ?? '',
+    title: document.title ?? document.file_name ?? document.fileName ?? 'Untitled document',
+    description: document.description ?? null,
+    category: document.category ?? null,
+    createdAt: document.created_at ?? document.createdAt ?? null,
+    latestVersion: latestRaw
+      ? {
+          id: latestRaw.id ?? '',
+          version: latestRaw.version ?? null,
+          fileName: latestRaw.file_name ?? latestRaw.fileName ?? null,
+          fileMime: latestRaw.file_mime ?? latestRaw.fileMime ?? null,
+          fileSize: normalizeFileSize(latestRaw.file_size ?? latestRaw.fileSize),
+          uploadedAt: latestRaw.uploaded_at ?? latestRaw.uploadedAt ?? null,
+        }
+      : null,
+  };
+};
+
 export default function TasksPage() {
   const { user, isAdmin, isProjectManager, isEngineer } = useAuth();
 
@@ -241,6 +315,7 @@ export default function TasksPage() {
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [statusRequests, setStatusRequests] = useState<TaskStatusRequest[]>([]);
+  const [resolvedRequests, setResolvedRequests] = useState<TaskStatusRequest[]>([]);
   const [loadingRequests, setLoadingRequests] = useState(false);
   const [requestModalTask, setRequestModalTask] = useState<Task | null>(null);
   const [requestNextStatus, setRequestNextStatus] = useState<TaskStatus | null>(null);
@@ -250,6 +325,9 @@ export default function TasksPage() {
   const [resolvingRequestId, setResolvingRequestId] = useState<string | null>(null);
   const [resolverComments, setResolverComments] = useState<Record<string, string>>({});
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [pmNotesModalOpen, setPmNotesModalOpen] = useState(false);
+  const [pmNotesTaskTitle, setPmNotesTaskTitle] = useState('');
+  const [pmNotesEntries, setPmNotesEntries] = useState<TaskStatusRequest[]>([]);
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
@@ -263,6 +341,12 @@ export default function TasksPage() {
     dueDate: '',
   });
   const [attachment, setAttachment] = useState<File | null>(null);
+  const [taskDocuments, setTaskDocuments] = useState<Record<string, TaskDocument[]>>({});
+  const [taskDocumentsLoading, setTaskDocumentsLoading] = useState<Record<string, boolean>>({});
+  const [taskDocumentsError, setTaskDocumentsError] = useState<Record<string, string | null>>({});
+  const [documentUploadTaskId, setDocumentUploadTaskId] = useState<string | null>(null);
+  const [openRequestDocuments, setOpenRequestDocuments] = useState<Record<string, boolean>>({});
+  const [requestDocumentsViewed, setRequestDocumentsViewed] = useState<Record<string, boolean>>({});
 
   const canCreate = useMemo(() => isAdmin || isProjectManager, [isAdmin, isProjectManager]);
   const isEditing = Boolean(editingTaskId);
@@ -308,6 +392,16 @@ export default function TasksPage() {
       return acc;
     }, {});
   }, [statusRequests]);
+
+  const resolvedRequestsByTask = useMemo(() => {
+    return resolvedRequests.reduce<Record<string, TaskStatusRequest[]>>((acc, request) => {
+      if (!acc[request.task_id]) {
+        acc[request.task_id] = [];
+      }
+      acc[request.task_id].push(request);
+      return acc;
+    }, {});
+  }, [resolvedRequests]);
 
   const resetTaskForm = useCallback(() => {
     setTaskForm({
@@ -390,6 +484,97 @@ export default function TasksPage() {
     []
   );
 
+  const fetchTaskDocuments = useCallback(async (taskId: string) => {
+    if (!taskId) return;
+
+    setTaskDocumentsLoading((prev) => ({ ...prev, [taskId]: true }));
+    setTaskDocumentsError((prev) => ({ ...prev, [taskId]: null }));
+
+    try {
+      const response = await fetch(`${API_BASE}/api/tasks/${taskId}/documents`, {
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || 'Unable to load task documents');
+      }
+
+      const payload = await response.json();
+      const items: TaskDocument[] = Array.isArray(payload.data)
+        ? payload.data.map((item: any) => mapTaskDocumentFromApi(item))
+        : [];
+
+      setTaskDocuments((prev) => ({ ...prev, [taskId]: items }));
+    } catch (err) {
+      console.error('Failed to load task documents', err);
+      setTaskDocuments((prev) => ({ ...prev, [taskId]: [] }));
+      setTaskDocumentsError((prev) => ({
+        ...prev,
+        [taskId]: err instanceof Error ? err.message : 'Unable to load task documents',
+      }));
+    } finally {
+      setTaskDocumentsLoading((prev) => ({ ...prev, [taskId]: false }));
+    }
+  }, []);
+
+  const handleTaskDocumentUpload = useCallback(
+    async (taskId: string, file: File) => {
+      if (!taskId || !file) return;
+
+      setDocumentUploadTaskId(taskId);
+      setTaskDocumentsError((prev) => ({ ...prev, [taskId]: null }));
+
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('title', file.name);
+
+        const response = await fetch(`${API_BASE}/api/tasks/${taskId}/documents`, {
+          method: 'POST',
+          credentials: 'include',
+          body: formData,
+        });
+
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.message || 'Unable to upload document');
+        }
+
+        await fetchTaskDocuments(taskId);
+        setInfoMessage('Document uploaded successfully.');
+      } catch (err) {
+        console.error('Failed to upload task document', err);
+        setTaskDocumentsError((prev) => ({
+          ...prev,
+          [taskId]: err instanceof Error ? err.message : 'Failed to upload document',
+        }));
+      } finally {
+        setDocumentUploadTaskId(null);
+      }
+    },
+    [fetchTaskDocuments]
+  );
+
+  const handleToggleRequestDocuments = useCallback(
+    async (requestId: string, taskId: string) => {
+      const currentlyOpen = openRequestDocuments[requestId] ?? false;
+
+      if (currentlyOpen) {
+        setOpenRequestDocuments((prev) => ({ ...prev, [requestId]: false }));
+        return;
+      }
+
+      setOpenRequestDocuments((prev) => ({ ...prev, [requestId]: true }));
+      setRequestDocumentsViewed((prev) => ({ ...prev, [requestId]: true }));
+
+      if (!(taskDocuments[taskId]?.length)) {
+        await fetchTaskDocuments(taskId);
+      }
+    },
+    [fetchTaskDocuments, openRequestDocuments, taskDocuments]
+  );
+
   const fetchTasks = useCallback(async (projectId: string) => {
     if (!projectId) return;
     setLoadingTasks(true);
@@ -449,13 +634,14 @@ export default function TasksPage() {
       setLoadingRequests(true);
       try {
         const params = new URLSearchParams();
-        params.set('state', 'pending');
+        params.set('include_resolved', 'true');
         const response = await fetch(`${API_BASE}/api/projects/${projectId}/status-requests?${params.toString()}`, {
           credentials: 'include',
         });
         if (response.status === 403) {
           // User might not have access to this project's approvals yet
           setStatusRequests([]);
+          setResolvedRequests([]);
           return;
         }
 
@@ -466,10 +652,14 @@ export default function TasksPage() {
 
         const payload = await response.json();
         const data: TaskStatusRequest[] = Array.isArray(payload.data) ? payload.data : [];
-        setStatusRequests(data);
+        const pending = data.filter((request) => request.state === 'pending');
+        const resolved = data.filter((request) => request.state !== 'pending');
+        setStatusRequests(pending);
+        setResolvedRequests(resolved);
       } catch (err) {
         console.error('Error fetching status requests:', err);
         setStatusRequests([]);
+        setResolvedRequests([]);
         setGeneralError((err as Error)?.message ?? 'Unable to load status requests');
       } finally {
         setLoadingRequests(false);
@@ -551,31 +741,44 @@ export default function TasksPage() {
     setAttachment(file);
   };
 
-  const openCreateModal = () => {
+  const openCreateModal = async () => {
     if (!canCreate || !selectedProjectId) return;
     setEditingTaskId(null);
     resetTaskForm();
-    fetchProjectMembers(selectedProjectId);
+    await fetchProjectMembers(selectedProjectId);
+    
+    // Create a temporary task object for the new task
+    const newTask = {
+      id: 'new',
+      title: '',
+      description: '',
+      status: 'todo',
+      priority: 'medium',
+      project_id: selectedProjectId,
+    } as Task;
+    
+    setRequestModalTask(newTask);
     setCreateModalOpen(true);
   };
 
-  const openEditModal = (task: Task) => {
+  const openEditModal = async (task: Task) => {
     if (!canCreate || !selectedProjectId) return;
 
     const dueDateValue = task.due_date ? new Date(task.due_date).toISOString().slice(0, 10) : '';
 
     setTaskForm({
       title: task.title,
-      description: task.description ?? '',
-      assigneeId: task.assignee_id ?? '',
-      status: task.status,
-      priority: task.priority,
+      description: task.description || '',
+      assigneeId: task.assignee_id || '',
       dueDate: dueDateValue,
+      priority: task.priority,
+      status: task.status,
     });
-    setEditingTaskId(task.id);
     setError(null);
     setGeneralError(null);
-    fetchProjectMembers(selectedProjectId);
+    await fetchProjectMembers(selectedProjectId);
+    setRequestModalTask(task); // Set the task for document handling
+    await fetchTaskDocuments(task.id); // Load existing documents
     setCreateModalOpen(true);
   };
 
@@ -583,6 +786,7 @@ export default function TasksPage() {
     setCreateModalOpen(false);
     setCreatingTask(false);
     setEditingTaskId(null);
+    setRequestModalTask(null); // Reset the task for document handling
     setError(null);
   };
 
@@ -687,11 +891,12 @@ export default function TasksPage() {
     }
   };
 
-  const openStatusRequestModal = (task: Task, nextStatus: TaskStatus) => {
+  const openStatusRequestModal = async (task: Task, nextStatus: TaskStatus) => {
     setRequestModalTask(task);
     setRequestNextStatus(nextStatus);
     setRequestComment('');
     setRequestError(null);
+    await fetchTaskDocuments(task.id);
   };
 
   const closeStatusRequestModal = () => {
@@ -723,6 +928,12 @@ export default function TasksPage() {
   const handleSubmitStatusRequest = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!requestModalTask || !requestNextStatus) return;
+
+    const docsForTask = taskDocuments[requestModalTask.id] ?? [];
+    if (!docsForTask.length) {
+      setRequestError('Upload at least one supporting document before submitting for approval.');
+      return;
+    }
 
     setRequestSubmitting(true);
     setRequestError(null);
@@ -859,6 +1070,47 @@ export default function TasksPage() {
     if (isEngineer && user?.id && task.assignee_id === user.id) return true;
     return false;
   };
+
+  const requestModalDocs = requestModalTask ? taskDocuments[requestModalTask.id] ?? [] : [];
+  const requestModalDocsLoading = requestModalTask ? taskDocumentsLoading[requestModalTask.id] ?? false : false;
+  const requestModalDocsError = requestModalTask ? taskDocumentsError[requestModalTask.id] ?? null : null;
+  const requestModalDocUploading = requestModalTask ? documentUploadTaskId === requestModalTask.id : false;
+
+  const handleRequestDocumentInput = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0] ?? null;
+      if (!file || !requestModalTask) {
+        event.target.value = '';
+        return;
+      }
+
+      void handleTaskDocumentUpload(requestModalTask.id, file).finally(() => {
+        event.target.value = '';
+      });
+    },
+    [handleTaskDocumentUpload, requestModalTask]
+  );
+
+  const handleOpenPmNotes = useCallback(
+    (task: Task) => {
+      const notes = (resolvedRequestsByTask[task.id] ?? [])
+        .filter((entry) => Boolean(entry.response_comment))
+        .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+
+      if (notes.length === 0) return;
+
+      setPmNotesTaskTitle(task.title);
+      setPmNotesEntries(notes);
+      setPmNotesModalOpen(true);
+    },
+    [resolvedRequestsByTask]
+  );
+
+  const handleClosePmNotes = useCallback(() => {
+    setPmNotesModalOpen(false);
+    setPmNotesTaskTitle('');
+    setPmNotesEntries([]);
+  }, []);
 
   return (
     <div className="space-y-10 bg-white text-slate-900">
@@ -1057,6 +1309,11 @@ export default function TasksPage() {
               ) : (
                 statusRequests.map((request) => {
                   const requesterName = `${request.requester_first_name ?? ''} ${request.requester_last_name ?? ''}`.trim() || 'Engineer';
+                  const docsOpen = openRequestDocuments[request.id] ?? false;
+                  const docsForTask = taskDocuments[request.task_id] ?? [];
+                  const docsLoading = taskDocumentsLoading[request.task_id] ?? false;
+                  const docsError = taskDocumentsError[request.task_id] ?? null;
+                  const hasViewedDocs = requestDocumentsViewed[request.id] ?? false;
                   return (
                     <div
                       key={request.id}
@@ -1080,12 +1337,115 @@ export default function TasksPage() {
                             <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-slate-600">
                               {formatRequestTimestamp(request.created_at)}
                             </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleRequestDocuments(request.id, request.task_id)}
+                              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 transition ${
+                                docsOpen
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                  : hasViewedDocs
+                                    ? 'border-slate-200 bg-white text-slate-600 hover:border-emerald-300 hover:text-emerald-600'
+                                    : 'border-rose-200 bg-rose-50 text-rose-600 hover:border-rose-300'
+                              }`}
+                            >
+                              <Paperclip className="h-3.5 w-3.5" />
+                              {docsOpen ? 'Hide docs' : 'View docs'}
+                              <span className="rounded-full bg-slate-900/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                                {docsForTask.length}
+                              </span>
+                              {!hasViewedDocs && !docsOpen && (
+                                <span className="inline-block h-2 w-2 rounded-full bg-rose-500" aria-hidden="true" />
+                              )}
+                            </button>
                           </div>
                           {request.comment && (
                             <p className="text-sm text-slate-600">“{request.comment}”</p>
                           )}
+                          {!hasViewedDocs && (
+                            <p className="text-xs font-semibold uppercase tracking-wide text-rose-600">
+                              Review supporting documents before approving.
+                            </p>
+                          )}
                         </div>
                       </div>
+
+                      {docsOpen && (
+                        <div className="space-y-3 rounded-2xl border border-emerald-100 bg-emerald-50/60 px-4 py-4">
+                          {docsError && (
+                            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-600">
+                              {docsError}
+                            </div>
+                          )}
+
+                          {docsLoading ? (
+                            <div className="flex items-center gap-2 text-sm text-emerald-700">
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                              Loading documents…
+                            </div>
+                          ) : docsForTask.length === 0 ? (
+                            <p className="text-sm text-emerald-700">
+                              No documents uploaded yet for this task.
+                            </p>
+                          ) : (
+                            <div className="space-y-3">
+                              {docsForTask.map((document) => {
+                                const latest = document.latestVersion;
+                                const downloadUrl = latest?.id
+                                  ? `${API_BASE}/api/document-versions/${latest.id}/download`
+                                  : null;
+                                const uploadedAt = formatTimestamp(latest?.uploadedAt);
+                                const fileSize = formatFileSize(latest?.fileSize);
+
+                                return (
+                                  <div
+                                    key={document.id}
+                                    className="flex flex-col gap-3 rounded-xl border border-emerald-100 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                                  >
+                                    <div className="space-y-1">
+                                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                                        <FileText className="h-4 w-4 text-emerald-500" />
+                                        {document.title}
+                                      </div>
+                                      {document.description && (
+                                        <p className="text-xs text-slate-500">{document.description}</p>
+                                      )}
+                                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                                        {document.category && (
+                                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-500">
+                                            {document.category}
+                                          </span>
+                                        )}
+                                        {uploadedAt && (
+                                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-500">
+                                            {uploadedAt}
+                                          </span>
+                                        )}
+                                        {fileSize && (
+                                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-500">
+                                            {fileSize}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {downloadUrl && (
+                                      <a
+                                        href={downloadUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-wide text-emerald-600 transition hover:border-emerald-300 hover:text-emerald-700"
+                                      >
+                                        <Download className="h-4 w-4" />
+                                        Download
+                                      </a>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       <div className="space-y-2">
                         <label
@@ -1121,8 +1481,12 @@ export default function TasksPage() {
                           <button
                             type="button"
                             onClick={() => handleResolveStatusRequest(request, 'approve')}
-                            disabled={resolvingRequestId === request.id}
-                            className="inline-flex items-center gap-2 rounded-full border border-emerald-300 bg-emerald-600 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-white transition hover:border-emerald-400 hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-70"
+                            disabled={resolvingRequestId === request.id || !hasViewedDocs}
+                            className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-70 ${
+                              resolvingRequestId === request.id || !hasViewedDocs
+                                ? 'border-emerald-200 bg-emerald-300 text-white'
+                                : 'border-emerald-300 bg-emerald-600 text-white hover:border-emerald-400 hover:bg-emerald-500'
+                            }`}
                           >
                             {resolvingRequestId === request.id ? (
                               <span className="inline-flex items-center gap-2">
@@ -1200,6 +1564,8 @@ export default function TasksPage() {
               const canUpdate = userCanUpdateTask(task);
               const taskPendingRequests = pendingRequestsByTask[task.id] ?? [];
               const hasPending = taskPendingRequests.some((request) => request.state === 'pending');
+              const resolvedNotes = (resolvedRequestsByTask[task.id] ?? []).filter((entry) => Boolean(entry.response_comment));
+              const hasPmNotes = resolvedNotes.length > 0;
 
               return (
                 <article
@@ -1251,6 +1617,19 @@ export default function TasksPage() {
                           )}
                           {assigneeName}
                         </span>
+                        {hasPmNotes && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenPmNotes(task)}
+                            className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald-700 transition hover:border-emerald-300 hover:bg-emerald-100"
+                          >
+                            <MessageSquareText className="h-3.5 w-3.5" />
+                            View PM Notes
+                            <span className="rounded-full bg-emerald-700/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              {resolvedNotes.length}
+                            </span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1304,6 +1683,97 @@ export default function TasksPage() {
           </div>
         )}
       </section>
+
+      {pmNotesModalOpen && pmNotesEntries.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div
+            className="absolute inset-0 bg-slate-900/70 backdrop-blur"
+            onClick={handleClosePmNotes}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-2xl overflow-hidden rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
+            <div className="absolute right-6 top-6">
+              <button
+                type="button"
+                onClick={handleClosePmNotes}
+                className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+                aria-label="Close PM notes"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="pr-10">
+              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-emerald-700">
+                <MessageSquareText className="h-3.5 w-3.5" />
+                PM Notes
+              </div>
+              <h3 className="mt-3 text-xl font-semibold text-slate-900">{pmNotesTaskTitle}</h3>
+              <p className="mt-2 text-sm text-slate-500">
+                Insights and decisions left by project leadership for this task’s status changes.
+              </p>
+            </div>
+
+            <div className="mt-6 max-h-[60vh] space-y-4 overflow-y-auto pr-2">
+              {pmNotesEntries.map((entry) => {
+                const approverName = entry.approver_first_name && entry.approver_last_name
+                  ? `${entry.approver_first_name} ${entry.approver_last_name}`
+                  : 'Project lead';
+                const decisionLabel =
+                  entry.state === 'approved' ? 'Approved' : entry.state === 'rejected' ? 'Rejected' : 'Decision';
+                const toneClass =
+                  entry.state === 'approved'
+                    ? 'border-emerald-200 bg-emerald-50'
+                    : entry.state === 'rejected'
+                      ? 'border-rose-200 bg-rose-50'
+                      : 'border-slate-200 bg-slate-50';
+
+                return (
+                  <div key={entry.id} className={`rounded-2xl border ${toneClass} p-5`}>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900">{decisionLabel}</p>
+                        <p className="text-xs text-slate-500">
+                          {formatRequestTimestamp(entry.updated_at)} · by {approverName}
+                        </p>
+                      </div>
+                      <div className="inline-flex items-center gap-2 rounded-full bg-white/80 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        <span>{formatStatus(entry.current_status)}</span>
+                        <span>→</span>
+                        <span>{formatStatus(entry.next_status)}</span>
+                      </div>
+                    </div>
+
+                    {entry.comment && (
+                      <div className="mt-3 rounded-xl bg-white/70 px-3 py-2 text-sm text-slate-600">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Engineer request</p>
+                        <p className="mt-1">{entry.comment}</p>
+                      </div>
+                    )}
+
+                    {entry.response_comment && (
+                      <div className="mt-3 rounded-xl bg-white px-3 py-3 text-sm text-slate-700">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">PM note</p>
+                        <p className="mt-1 whitespace-pre-line">{entry.response_comment}</p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={handleClosePmNotes}
+                className="inline-flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {createModalOpen && canCreate && (
         <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-slate-900/70 px-4 py-12 backdrop-blur">
@@ -1396,6 +1866,85 @@ export default function TasksPage() {
                     onChange={handleTaskFormChange}
                     className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
                   />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Supporting Documents
+                </label>
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <label
+                    htmlFor="task-document-upload"
+                    className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 bg-white p-4 text-center transition hover:border-emerald-400 hover:bg-emerald-50/50"
+                  >
+                    <UploadCloud className="h-6 w-6 text-slate-400" />
+                    <div className="text-sm font-medium text-slate-700">
+                      <span className="font-semibold text-emerald-600">Upload a file</span> or drag and drop
+                    </div>
+                    <p className="text-xs text-slate-500">PDF, DOC, XLS up to 10MB</p>
+                    <input
+                      id="task-document-upload"
+                      type="file"
+                      className="hidden"
+                      onChange={handleRequestDocumentInput}
+                      disabled={!requestModalTask}
+                    />
+                  </label>
+
+                  {requestModalDocUploading && (
+                    <div className="flex items-center justify-center gap-2 py-2 text-sm text-slate-500">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Uploading document...
+                    </div>
+                  )}
+
+                  {requestModalDocsError && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+                      {requestModalDocsError}
+                    </div>
+                  )}
+
+                  {requestModalDocs.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                        Attached Documents
+                      </h4>
+                      <div className="space-y-2">
+                        {requestModalDocs.map((doc) => (
+                          <div
+                            key={doc.id}
+                            className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3 text-sm"
+                          >
+                            <div className="flex items-center gap-3">
+                              <FileText className="h-5 w-5 flex-none text-slate-400" />
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-slate-800">
+                                  {doc.latestVersion?.fileName || 'Document'}
+                                </p>
+                                {doc.latestVersion?.fileSize && (
+                                  <p className="text-xs text-slate-500">
+                                    {formatFileSize(doc.latestVersion.fileSize)}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            {doc.latestVersion && (
+                              <a
+                                href={`${API_BASE}/api/documents/${doc.id}/versions/${doc.latestVersion.id}/download`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded-full p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+                                title="Download document"
+                              >
+                                <Download className="h-4 w-4" />
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1524,6 +2073,85 @@ export default function TasksPage() {
                   className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
                   placeholder="Summarize what changed and any blockers lead should know about"
                 />
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Supporting Documents
+                </label>
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <label
+                    htmlFor="status-request-document-upload"
+                    className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 bg-white p-4 text-center transition hover:border-emerald-400 hover:bg-emerald-50/50"
+                  >
+                    <UploadCloud className="h-6 w-6 text-slate-400" />
+                    <div className="text-sm font-medium text-slate-700">
+                      <span className="font-semibold text-emerald-600">Upload a file</span> or drag and drop
+                    </div>
+                    <p className="text-xs text-slate-500">PDF, DOC, XLS up to 10MB</p>
+                    <input
+                      id="status-request-document-upload"
+                      type="file"
+                      className="hidden"
+                      onChange={handleRequestDocumentInput}
+                      disabled={!requestModalTask}
+                    />
+                  </label>
+
+                  {requestModalDocUploading && (
+                    <div className="flex items-center justify-center gap-2 py-2 text-sm text-slate-500">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Uploading document...
+                    </div>
+                  )}
+
+                  {requestModalDocsError && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+                      {requestModalDocsError}
+                    </div>
+                  )}
+
+                  {requestModalDocs.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                        Attached Documents
+                      </h4>
+                      <div className="space-y-2">
+                        {requestModalDocs.map((doc) => (
+                          <div
+                            key={doc.id}
+                            className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3 text-sm"
+                          >
+                            <div className="flex items-center gap-3">
+                              <FileText className="h-5 w-5 flex-none text-slate-400" />
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-slate-800">
+                                  {doc.latestVersion?.fileName || 'Document'}
+                                </p>
+                                {doc.latestVersion?.fileSize && (
+                                  <p className="text-xs text-slate-500">
+                                    {formatFileSize(doc.latestVersion.fileSize)}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            {doc.latestVersion && (
+                              <a
+                                href={`${API_BASE}/api/documents/${doc.id}/versions/${doc.latestVersion.id}/download`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded-full p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+                                title="Download document"
+                              >
+                                <Download className="h-4 w-4" />
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {requestError && (
