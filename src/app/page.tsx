@@ -62,7 +62,7 @@ export default function Home() {
         <main className="flex-grow flex items-center">
           <div className="container mx-auto px-6 text-center">
             <h1 className="text-5xl md:text-7xl font-bold mb-6 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-600">
-              RSA Project Management Pro
+              RSA PM Pro
             </h1>
             <p className="text-xl md:text-2xl text-gray-300 max-w-3xl mx-auto mb-12">
               Empower Your Workforce with Smart Performance Tracking and Analytics
