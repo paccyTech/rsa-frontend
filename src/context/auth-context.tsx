@@ -4,7 +4,45 @@ import React, { createContext, useContext, useReducer, useEffect, useCallback } 
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
-export type UserRole = 'admin' | 'project_manager' | 'engineer';
+export type UserRole = 'super_admin' | 'admin' | 'project_manager' | 'engineer';
+
+export type MaintenanceState = {
+  enabled: boolean;
+  message: string | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+};
+
+const DEFAULT_MAINTENANCE_STATE: MaintenanceState = {
+  enabled: false,
+  message: null,
+  updatedAt: null,
+  updatedBy: null,
+};
+
+const normaliseMaintenance = (value: unknown): MaintenanceState => {
+  if (!value || typeof value !== 'object') {
+    return { ...DEFAULT_MAINTENANCE_STATE };
+  }
+
+  const payload = value as Record<string, unknown>;
+  return {
+    enabled: Boolean(payload.enabled),
+    message: typeof payload.message === 'string' && payload.message.trim().length ? payload.message.trim() : null,
+    updatedAt:
+      typeof payload.updatedAt === 'string'
+        ? payload.updatedAt
+        : typeof payload.updated_at === 'string'
+          ? payload.updated_at
+          : null,
+    updatedBy:
+      typeof payload.updatedBy === 'string'
+        ? payload.updatedBy
+        : typeof payload.updated_by === 'string'
+          ? payload.updated_by
+          : null,
+  };
+};
 
 export interface User {
   id: string;
@@ -27,6 +65,7 @@ interface AuthState {
   token: string | null;
   isLoading: boolean;
   isAuthenticated: boolean;
+  maintenance: MaintenanceState;
 }
 
 interface AuthContextType extends AuthState {
@@ -37,6 +76,8 @@ interface AuthContextType extends AuthState {
   isAdmin: boolean;
   isProjectManager: boolean;
   isEngineer: boolean;
+  isSuperAdmin: boolean;
+  refreshMaintenance: (signal?: AbortSignal) => Promise<MaintenanceState | null>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -47,7 +88,8 @@ type AuthAction =
   | { type: 'LOGIN_FAILURE' }
   | { type: 'LOGOUT' }
   | { type: 'UPDATE_USER'; payload: Partial<User> }
-  | { type: 'SET_LOADING'; payload: boolean };
+  | { type: 'SET_LOADING'; payload: boolean }
+  | { type: 'SET_MAINTENANCE'; payload: MaintenanceState };
 
 const authReducer = (state: AuthState, action: AuthAction): AuthState => {
   switch (action.type) {
@@ -84,6 +126,8 @@ const authReducer = (state: AuthState, action: AuthAction): AuthState => {
       };
     case 'SET_LOADING':
       return { ...state, isLoading: action.payload };
+    case 'SET_MAINTENANCE':
+      return { ...state, maintenance: action.payload };
     default:
       return state;
   }
@@ -94,6 +138,7 @@ const initialState: AuthState = {
   token: null,
   isLoading: true,
   isAuthenticated: false,
+  maintenance: DEFAULT_MAINTENANCE_STATE,
 };
 
 const normalizeUser = (user: any): User => ({
@@ -130,6 +175,35 @@ const normalizeUser = (user: any): User => ({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(authReducer, initialState);
 
+  const loadMaintenance = useCallback(
+    async (signal?: AbortSignal): Promise<MaintenanceState | null> => {
+      try {
+        const response = await fetch(`${API_BASE}/api/system/status`, {
+          credentials: 'include',
+          signal,
+        });
+
+        if (!response.ok) {
+          throw new Error(`Failed to load maintenance status (${response.status})`);
+        }
+
+        const payload = await response.json().catch(() => ({}));
+        const maintenance = normaliseMaintenance(
+          payload?.data?.maintenance ?? payload?.maintenance ?? payload
+        );
+        dispatch({ type: 'SET_MAINTENANCE', payload: maintenance });
+        return maintenance;
+      } catch (error) {
+        if ((error as Error).name === 'AbortError') {
+          return null;
+        }
+        console.error('Failed to load maintenance status', error);
+        return null;
+      }
+    },
+    [dispatch]
+  );
+
   const login = async (email: string, password: string) => {
     dispatch({ type: 'LOGIN_START' });
     try {
@@ -152,9 +226,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Unable to resolve user from login response');
       }
 
+      const user = normalizeUser(rawUser);
+
+      const maintenance = await loadMaintenance();
+
+      if (maintenance?.enabled && user.role !== 'super_admin') {
+        try {
+          await fetch(`${API_BASE}/api/auth/logout`, {
+            method: 'POST',
+            credentials: 'include',
+          });
+        } catch (logoutError) {
+          console.warn('Failed to clear session after maintenance rejection', logoutError);
+        }
+        throw new Error(maintenance.message ?? 'The system is currently under maintenance. Please try again later.');
+      }
+
       dispatch({
         type: 'LOGIN_SUCCESS',
-        payload: { user: normalizeUser(rawUser), token: data.token ?? null },
+        payload: { user, token: data.token ?? null },
       });
     } catch (error) {
       dispatch({ type: 'LOGIN_FAILURE' });
@@ -196,11 +286,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Check for existing token on mount
   useEffect(() => {
+    const controller = new AbortController();
     const checkAuth = async () => {
       try {
         const response = await fetch(`${API_BASE}/api/auth/me`, {
           credentials: 'include',
+          signal: controller.signal,
         });
+
+        if (response.status === 503) {
+          const payload = await response.json().catch(() => ({}));
+          const maintenance = normaliseMaintenance(
+            payload?.data?.maintenance ?? payload?.maintenance ?? payload
+          );
+          dispatch({ type: 'SET_MAINTENANCE', payload: maintenance });
+          dispatch({ type: 'SET_LOADING', payload: false });
+          return;
+        }
 
         if (response.ok) {
           const data = await response.json();
@@ -211,18 +313,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               type: 'LOGIN_SUCCESS',
               payload: { user: normalizeUser(rawUser), token: data.token ?? null },
             });
+            await loadMaintenance();
             return;
           }
         }
 
         dispatch({ type: 'SET_LOADING', payload: false });
       } catch (error) {
+        if ((error as Error).name === 'AbortError') {
+          return;
+        }
         dispatch({ type: 'SET_LOADING', payload: false });
       }
     };
 
     checkAuth();
-  }, []);
+
+    return () => {
+      controller.abort();
+    };
+  }, [loadMaintenance]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadMaintenance(controller.signal);
+
+    const interval = window.setInterval(() => {
+      void loadMaintenance();
+    }, 60000);
+
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+    };
+  }, [loadMaintenance]);
 
   const value: AuthContextType = {
     ...state,
@@ -233,6 +357,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isAdmin,
     isProjectManager,
     isEngineer,
+    isSuperAdmin: hasRole('super_admin'),
+    refreshMaintenance: loadMaintenance,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

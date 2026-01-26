@@ -5,6 +5,7 @@ import { Paperclip, Send, Users, Plus, Loader2, MessageCircle, Folder, X } from 
 import clsx from 'clsx';
 import { useAuth } from '../../../context/auth-context';
 import { ChatProvider, useChat } from '../../../context/chat-context';
+import { useToast } from '../../../context/toast-context';
 import type { ConversationSummary, ChatMessage, ChatMember } from '../../../lib/api/chat';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
@@ -525,6 +526,7 @@ const ChatWorkspaceInner = () => {
     startProjectConversation,
   } = useChat();
   const { user } = useAuth();
+  const { showToast } = useToast();
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [targetsLoading, setTargetsLoading] = useState(false);
   const [targetsError, setTargetsError] = useState<string | null>(null);
@@ -612,13 +614,19 @@ const ChatWorkspaceInner = () => {
         await startDirectConversation(userId);
         setNewChatOpen(false);
       } catch (error) {
-        console.error(error);
-        setTargetsError(error instanceof Error ? error.message : 'Unable to start direct chat');
+        const message = error instanceof Error ? error.message : 'Unable to start direct chat';
+        console.error(message);
+        setTargetsError(message);
+        showToast({
+          title: 'Unable to start direct chat',
+          description: message,
+          variant: 'error',
+        });
       } finally {
         setActionPending(false);
       }
     },
-    [startDirectConversation]
+    [startDirectConversation, showToast]
   );
 
   const handleStartProject = useCallback(
@@ -628,13 +636,19 @@ const ChatWorkspaceInner = () => {
         await startProjectConversation(projectId);
         setNewChatOpen(false);
       } catch (error) {
-        console.error(error);
-        setTargetsError(error instanceof Error ? error.message : 'Unable to start project chat');
+        const message = error instanceof Error ? error.message : 'Unable to start project chat';
+        console.error(message);
+        setTargetsError(message);
+        showToast({
+          title: 'Unable to start project chat',
+          description: message,
+          variant: 'error',
+        });
       } finally {
         setActionPending(false);
       }
     },
-    [startProjectConversation]
+    [startProjectConversation, showToast]
   );
 
   return (

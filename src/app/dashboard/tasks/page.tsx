@@ -247,6 +247,11 @@ const statusIconMap: Record<TaskStatus, { Icon: LucideIcon; color: string }> = {
 };
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isValidUuid = (value: unknown): value is string => {
+  return typeof value === 'string' && UUID_REGEX.test(value);
+};
 
 const formatFileSize = (value?: number | string | null) => {
   if (value === null || value === undefined) return null;
@@ -521,6 +526,14 @@ export default function TasksPage() {
   const handleTaskDocumentUpload = useCallback(
     async (taskId: string, file: File) => {
       if (!taskId || !file) return;
+      if (!isValidUuid(taskId)) {
+        setTaskDocumentsError((prev) => ({
+          ...prev,
+          [taskId]: 'Save the task before uploading documents.',
+        }));
+        setInfoMessage('Create the task first, then attach documents.');
+        return;
+      }
 
       setDocumentUploadTaskId(taskId);
       setTaskDocumentsError((prev) => ({ ...prev, [taskId]: null }));
@@ -749,7 +762,7 @@ export default function TasksPage() {
     
     // Create a temporary task object for the new task
     const newTask = {
-      id: 'new',
+      id: '',
       title: '',
       description: '',
       status: 'todo',
@@ -1079,7 +1092,7 @@ export default function TasksPage() {
   const handleRequestDocumentInput = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const file = event.target.files?.[0] ?? null;
-      if (!file || !requestModalTask) {
+      if (!file || !requestModalTask || !requestModalTask.id) {
         event.target.value = '';
         return;
       }
@@ -1888,7 +1901,7 @@ export default function TasksPage() {
                       type="file"
                       className="hidden"
                       onChange={handleRequestDocumentInput}
-                      disabled={!requestModalTask}
+                      disabled={!requestModalTask?.id}
                     />
                   </label>
 

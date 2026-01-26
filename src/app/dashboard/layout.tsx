@@ -21,8 +21,11 @@ import {
   MessageSquare,
   Search,
   Settings,
+  Shield,
   Users,
   X,
+  Archive,
+  Sparkle,
 } from 'lucide-react';
 import { useAuth } from '../../context/auth-context';
 import { ChatProvider } from '../../context/chat-context';
@@ -160,7 +163,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const pathname = usePathname();
-  const { user, logout } = useAuth();
+  const { user, logout, isSuperAdmin, isAdmin } = useAuth();
   const [unreadNotifications, setUnreadNotifications] = useState<number | null>(null);
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -187,9 +190,24 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
     const fetchNotifications = async () => {
       try {
-        const response = await fetch(`${API_BASE}/api/notifications`, {
+        const url = new URL(`${API_BASE}/api/notifications`);
+        url.searchParams.set('_', Date.now().toString());
+
+        const response = await fetch(url.toString(), {
           credentials: 'include',
+          cache: 'no-store',
+          headers: {
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
+          },
         });
+
+        if (response.status === 304) {
+          if (active) {
+            setNotificationsError(null);
+          }
+          return;
+        }
 
         if (!response.ok) {
           const data = await response.json().catch(() => ({}));
@@ -254,9 +272,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     setLoadingNotifications(true);
     setPanelError(null);
     try {
-      const response = await fetch(`${API_BASE}/api/notifications`, {
+      const url = new URL(`${API_BASE}/api/notifications`);
+      url.searchParams.set('_', Date.now().toString());
+
+      const response = await fetch(url.toString(), {
         credentials: 'include',
+        cache: 'no-store',
+        headers: {
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        },
       });
+
+      if (response.status === 304) {
+        setLoadingNotifications(false);
+        return;
+      }
 
       const payload = await response.json().catch(() => ({}));
 
@@ -356,15 +387,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     };
   }, [notificationsOpen]);
 
+  const visibleNotifications = useMemo(
+    () => panelNotifications.filter((notification) => !notification.read),
+    [panelNotifications]
+  );
+
   const notificationsSummary = useMemo(() => {
     if (loadingNotifications) return 'Loading…';
     if (panelError) return panelError;
-    if (!panelNotifications.length) return 'You are all caught up';
-    const unread = panelNotifications.filter((item) => !item.read).length;
-    return `${panelNotifications.length} update${panelNotifications.length === 1 ? '' : 's'}${
-      unread ? ` · ${unread} unread` : ''
-    }`;
-  }, [loadingNotifications, panelError, panelNotifications]);
+    if (!visibleNotifications.length) return 'You are all caught up';
+    return `${visibleNotifications.length} update${visibleNotifications.length === 1 ? '' : 's'}`;
+  }, [loadingNotifications, panelError, visibleNotifications]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -409,7 +442,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
 
     // Project Managers and Admins can see tasks, worklogs, projects, milestones, reports
-    if (user?.role === 'project_manager' || user?.role === 'admin') {
+    if (user?.role === 'project_manager' || user?.role === 'admin' || isSuperAdmin) {
       roleBasedItems.push(
         {
           name: 'Tasks',
@@ -427,7 +460,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
 
     // Project Managers, Admins, and Engineers can see projects (read-only for engineers)
-    if (user?.role === 'project_manager' || user?.role === 'admin' || user?.role === 'engineer') {
+    if (user?.role === 'project_manager' || user?.role === 'admin' || user?.role === 'engineer' || isSuperAdmin) {
       roleBasedItems.push(
         {
           name: 'Projects',
@@ -439,7 +472,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
 
     // Engineers get read-only milestones, while Project Managers and Admins also access Reports
-    if (user?.role === 'engineer' || user?.role === 'project_manager' || user?.role === 'admin') {
+    if (user?.role === 'engineer' || user?.role === 'project_manager' || user?.role === 'admin' || isSuperAdmin) {
       roleBasedItems.push({
         name: 'Milestones',
         href: '/dashboard/milestone',
@@ -457,8 +490,35 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       });
     }
 
-    // Only Admins can see Performance and Manage users
-    if (user?.role === 'admin') {
+    // Super admins see elevated controls
+    if (isSuperAdmin) {
+      roleBasedItems.push(
+        {
+          name: 'Maintenance',
+          href: '/dashboard/admin/maintenance',
+          icon: <Sparkle className="h-5 w-5" />,
+          description: 'System availability controls',
+        },
+        {
+          name: 'Manage users',
+          href: '/dashboard/admin/users',
+          icon: <Users className="h-5 w-5" />,
+          description: 'Administer accounts & roles',
+        },
+        {
+          name: 'Audit logs',
+          href: '/dashboard/admin/audit-logs',
+          icon: <Shield className="h-5 w-5" />,
+          description: 'Trace privileged activity',
+        },
+        {
+          name: 'Archives',
+          href: '/dashboard/admin/archives',
+          icon: <Archive className="h-5 w-5" />,
+          description: 'Project history timelines',
+        }
+      );
+    } else if (isAdmin) {
       roleBasedItems.push(
         {
           name: 'Performance',
@@ -471,6 +531,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           href: '/dashboard/admin/users',
           icon: <Users className="h-5 w-5" />,
           description: 'Administer accounts & roles',
+        },
+        {
+          name: 'Archives',
+          href: '/dashboard/admin/archives',
+          icon: <Archive className="h-5 w-5" />,
+          description: 'Project history timelines',
         }
       );
     }
@@ -661,7 +727,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     <p className="text-xs text-slate-500">{notificationsSummary}</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    {panelNotifications.some((notification) => !notification.read) && (
+                    {visibleNotifications.length > 0 && (
                       <button
                         type="button"
                         onClick={handleMarkAllRead}
@@ -692,13 +758,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-600">
                       {panelError}
                     </div>
-                  ) : panelNotifications.length === 0 ? (
+                  ) : visibleNotifications.length === 0 ? (
                     <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
                       You're all caught up for now.
                     </div>
                   ) : (
                     <ul className="space-y-3">
-                      {panelNotifications.map((notification) => {
+                      {visibleNotifications.map((notification) => {
                         const tone = toneTokens[notification.tone];
                         const Icon = tone.icon;
                         const isMarking = markingIds.has(notification.id);

@@ -37,7 +37,7 @@ import { useToast } from '../../../../context/toast-context';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
-type UserRole = 'admin' | 'project_manager' | 'engineer';
+type UserRole = 'super_admin' | 'admin' | 'project_manager' | 'engineer';
 type UserStatus = 'active' | 'suspended' | 'pending';
 
 type ManagedUser = {
@@ -84,6 +84,7 @@ const defaultFormState: FormState = {
 };
 
 const roleBadges: Record<UserRole, { label: string; tone: string }> = {
+  super_admin: { label: 'Super admin', tone: 'bg-purple-100 text-purple-700 border-purple-200' },
   admin: { label: 'Admin', tone: 'bg-rose-100 text-rose-600 border-rose-200' },
   project_manager: { label: 'PM', tone: 'bg-amber-100 text-amber-700 border-amber-200' },
   engineer: { label: 'Engineer', tone: 'bg-blue-100 text-blue-600 border-blue-200' },
@@ -96,6 +97,7 @@ const statusBadges: Record<UserStatus, { label: string; tone: string }> = {
 };
 
 const roleOptions = [
+  { label: 'Super admin', value: 'super_admin' as const },
   { label: 'Admin', value: 'admin' as const },
   { label: 'PM', value: 'project_manager' as const },
   { label: 'Engineer', value: 'engineer' as const },
@@ -107,7 +109,7 @@ const statusOptions = [
   { label: 'Pending', value: 'pending' as const },
 ];
 
-const ALL_ROLES: UserRole[] = ['admin', 'project_manager', 'engineer'];
+const ALL_ROLES: UserRole[] = ['super_admin', 'admin', 'project_manager', 'engineer'];
 
 const PERMISSION_DEFINITIONS = [
   { name: 'user:create', description: 'Create new users', category: 'User management' },
@@ -137,6 +139,7 @@ const PERMISSION_DEFINITIONS = [
 ];
 
 const roleAssignmentsBase: Record<UserRole, string[]> = {
+  super_admin: PERMISSION_DEFINITIONS.map((permission) => permission.name),
   admin: PERMISSION_DEFINITIONS.map((permission) => permission.name),
   project_manager: [
     'user:read',
@@ -184,14 +187,14 @@ type DashboardStats = {
 };
 
 export default function ManageUsersPage() {
-  const { user: currentUser, isAdmin, isLoading: authLoading } = useAuth();
+  const { user: currentUser, isSuperAdmin, isAdmin, isLoading: authLoading } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    if (!authLoading && !isAdmin) {
+    if (!authLoading && !isSuperAdmin && !isAdmin) {
       router.replace('/dashboard');
     }
-  }, [authLoading, isAdmin, router]);
+  }, [authLoading, isSuperAdmin, isAdmin, router]);
 
   if (authLoading) {
     return (
@@ -203,7 +206,7 @@ export default function ManageUsersPage() {
     );
   }
 
-  if (!isAdmin) {
+  if (!isSuperAdmin && !isAdmin) {
     return null;
   }
 
@@ -230,6 +233,7 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { showToast } = useToast();
+  const { isSuperAdmin } = useAuth();
 
   const fetchUsers = useCallback(
     async (options?: { keepSelection?: boolean }) => {
@@ -389,6 +393,10 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
   };
 
   const openEdit = (user: ManagedUser) => {
+    if (user.role === 'super_admin' && !isSuperAdmin) {
+      setError('Only a super admin can update another super admin');
+      return;
+    }
     setFormMode('edit');
     setFormState({
       id: user.id,
@@ -421,8 +429,8 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
 
     const payload: UserPayload & { password?: string } = {
       email: formState.email.trim(),
-      first_name: formState.firstName.trim() || undefined,
-      last_name: formState.lastName.trim() || undefined,
+      first_name: formState.firstName.trim(),
+      last_name: formState.lastName.trim(),
       role: formState.role,
       status: formState.status,
     };
@@ -507,6 +515,11 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
   };
 
   const handleDelete = async (userId: string) => {
+    const target = users.find((user) => user.id === userId);
+    if (target?.role === 'super_admin' && !isSuperAdmin) {
+      setError('Only a super admin can delete another super admin');
+      return;
+    }
     if (userId === currentUserId) {
       setError('You cannot delete your own account');
       return;
@@ -547,6 +560,14 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
     if (selectedIds.size === 0) {
       setError('Select at least one user to continue');
       return;
+    }
+
+    if (!isSuperAdmin) {
+      const includesSuperAdmin = users.some((user) => selectedIds.has(user.id) && user.role === 'super_admin');
+      if (includesSuperAdmin) {
+        setError('Only a super admin can modify another super admin');
+        return;
+      }
     }
 
     setBulkLoading(true);
@@ -876,6 +897,15 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
               Mark pending
             </button>
             <div className="mx-2 h-4 w-px bg-blue-200" />
+            {isSuperAdmin && (
+              <button
+                onClick={() => performBulkRequest(`${API_BASE}/api/users/bulk/role`, { role: 'super_admin' }, 'Role updated to super admin')}
+                className="inline-flex items-center gap-1 rounded-full border border-blue-200 px-3 py-1 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                disabled={bulkLoading}
+              >
+                Elevate to super admin
+              </button>
+            )}
             <button
               onClick={() => performBulkRequest(`${API_BASE}/api/users/bulk/role`, { role: 'admin' }, 'Role updated to admin')}
               className="inline-flex items-center gap-1 rounded-full border border-blue-200 px-3 py-1 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"

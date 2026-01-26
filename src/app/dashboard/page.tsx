@@ -139,6 +139,31 @@ const formatDate = (value: string | null) => {
   });
 };
 
+const formatDateWithTime = (value: string | null) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value ?? '—';
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const formatHighlightValue = (value: string) => {
+  if (typeof value !== 'string') {
+    return value;
+  }
+
+  if (/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+    return formatDateWithTime(value);
+  }
+
+  return value;
+};
+
 export default function DashboardPage() {
   const { user, isAdmin, isProjectManager, isEngineer } = useAuth();
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
@@ -822,7 +847,9 @@ export default function DashboardPage() {
                 <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
                   {item.label}
                 </span>
-                <p className="text-2xl font-semibold text-slate-900">{item.value}</p>
+                <p className="text-2xl font-semibold text-slate-900">
+                  {typeof item.value === 'string' ? formatHighlightValue(item.value) : item.value}
+                </p>
                 <p className="text-sm text-slate-500">{item.detail}</p>
               </div>
             ))}
@@ -890,7 +917,9 @@ export default function DashboardPage() {
                           <div className="flex justify-between text-xs font-semibold uppercase tracking-wide text-slate-400">
                             <span>{item.label}</span>
                           </div>
-                          <div className={`text-2xl font-semibold ${item.tone}`}>{item.value}</div>
+                          <div className={`text-2xl font-semibold ${item.tone}`}>
+                            {typeof item.value === 'string' ? formatHighlightValue(item.value) : item.value}
+                          </div>
                           <p className="text-sm text-slate-500">{item.description}</p>
                         </div>
                       ))

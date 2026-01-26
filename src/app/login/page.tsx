@@ -15,7 +15,14 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const router = useRouter();
-  const { login: authLogin, isAuthenticated, isLoading: authLoading } = useAuth();
+  const {
+    login: authLogin,
+    isAuthenticated,
+    isLoading: authLoading,
+    maintenance,
+    refreshMaintenance,
+    isSuperAdmin,
+  } = useAuth();
 
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
@@ -27,6 +34,16 @@ export default function LoginPage() {
   useEffect(() => {
     setIsLoaded(true);
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    void refreshMaintenance(controller.signal);
+
+    return () => {
+      controller.abort();
+    };
+  }, [refreshMaintenance]);
 
   // Stars background effect with animation
   useEffect(() => {
@@ -48,6 +65,9 @@ export default function LoginPage() {
       }
     }
   }, []);
+
+  const maintenanceActive = maintenance.enabled && !isSuperAdmin;
+  const maintenanceMessage = maintenance.message ?? 'The platform is currently under maintenance. Please try again later.';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,10 +136,24 @@ export default function LoginPage() {
             <h2 className={`text-3xl font-bold text-white mb-2 transition-all duration-700 ease-out delay-400 ${
               isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4'
             }`}>Welcome Back</h2>
-            <p className={`text-gray-300 mb-8 transition-all duration-700 ease-out delay-500 ${
-              isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4'
-            }`}>Sign in to your account</p>
-            
+            <p
+              className={`text-gray-300 mb-8 transition-all duration-700 ease-out delay-500 ${
+                isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4'
+              }`}
+            >
+              {maintenanceActive
+                ? 'Maintenance mode is active. Only administrators can access the platform.'
+                : 'Sign in to your account'}
+            </p>
+
+            {maintenanceActive && (
+              <div className="mb-6 space-y-3 rounded-xl border border-rose-400/30 bg-rose-500/10 p-4 text-sm text-rose-100">
+                <div className="font-semibold uppercase tracking-wide text-rose-200">Maintenance in progress</div>
+                <p className="leading-relaxed text-rose-100/90 whitespace-pre-line">{maintenanceMessage}</p>
+                <p className="text-xs text-rose-200/80">Administrators can lift maintenance from the dashboard once work is complete.</p>
+              </div>
+            )}
+
             {error && (
               <div className={`mb-6 p-3 bg-red-900/50 text-red-200 rounded-lg text-sm border border-red-800/50 transition-all duration-500 ease-out ${
                 error ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
@@ -189,7 +223,9 @@ export default function LoginPage() {
                   type="submit"
                   disabled={submitting}
                   className={`w-full py-4 px-8 rounded-full bg-gradient-to-r from-blue-600 to-purple-600 text-white font-medium text-base transition-all duration-300 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-2 focus:ring-offset-black transform hover:scale-[1.02] hover:shadow-lg hover:shadow-blue-500/30 ${
-                    submitting ? 'opacity-70 cursor-not-allowed scale-95' : 'hover:opacity-90'
+                    submitting
+                      ? 'opacity-70 cursor-not-allowed scale-95'
+                      : 'hover:opacity-90'
                   }`}
                 >
                   {submitting ? 'Signing in...' : 'Sign in'}
