@@ -1,11 +1,18 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { Rocket } from 'lucide-react';
+import { Rocket, Play } from 'lucide-react';
+import { Modal } from '@/components/ui/modal';
+import { LaptopMockup } from '@/components/ui/laptop-mockup';
+import DemoImage from '@/../public/Demo.png';
 
 export default function Home() {
+  const [isDemoOpen, setIsDemoOpen] = useState(false);
+
+  const openDemo = () => setIsDemoOpen(true);
+  const closeDemo = () => setIsDemoOpen(false);
   useEffect(() => {
     // Generate stars client-side only
     const container = document.getElementById('stars-container');
@@ -32,27 +39,27 @@ export default function Home() {
 
       <div className="relative z-10 min-h-screen flex flex-col">
         {/* Header */}
-        <header className="container mx-auto px-6 py-8">
-          <div className="flex justify-between items-center">
-            <div className="h-16 w-48 relative">
+        <header className="container mx-auto px-6 py-6 sm:py-8">
+          <div className="flex items-center justify-between h-16">
+            <div className="relative h-full w-32 sm:w-48">
               <Image 
                 src="/rsa-white-logo.png"
                 alt="KPI Tracker Pro" 
                 fill
-                className="object-contain"
+                className="object-contain object-left"
                 priority
               />
             </div>
-            <div className="flex items-center space-x-4">
+            <div className="flex items-center gap-2 sm:gap-3 h-full">
               <Link 
                 href="/signup"
-                className="px-6 py-2 border border-white/50 text-white rounded-full font-medium hover:bg-white/10 transition-colors"
+                className="rounded-full border border-white/60 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-white/10 sm:px-5 sm:py-2 whitespace-nowrap"
               >
                 Get Started
               </Link>
               <Link 
                 href="/login"
-                className="px-6 py-2 bg-gradient-to-r from-blue-600 to-purple-600 rounded-full font-medium hover:opacity-90 transition-opacity"
+                className="rounded-full bg-gradient-to-r from-blue-600 to-purple-600 px-4 py-2 text-sm font-medium transition-opacity hover:opacity-90 sm:px-5 sm:py-2 whitespace-nowrap"
               >
                 Sign In
               </Link>
@@ -67,18 +74,52 @@ export default function Home() {
               <Rocket className="w-14 h-14 md:w-16 md:h-16 text-blue-400" aria-hidden />
             </h1>
             <p className="text-xl md:text-2xl text-gray-300 max-w-3xl mx-auto mb-12">
-              Empower Your Workforce with Smart Performance Tracking and Analytics
+              Rwanda Space Agency - Project Management Tracker 
             </p>
-            <div className="space-x-4">
+            <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-center sm:space-x-4 sm:gap-0">
               <Link 
                 href="/login" 
-                className="inline-block px-8 py-3 bg-gradient-to-r from-blue-600 to-purple-600 rounded-full font-medium hover:opacity-90 transition-opacity"
+                className="inline-block w-full max-w-xs rounded-full bg-gradient-to-r from-blue-600 to-purple-600 px-8 py-3 text-center font-medium transition-opacity hover:opacity-90 sm:w-auto"
               >
                 View Dashboard
               </Link>
-              <button className="px-8 py-3 border border-gray-600 rounded-full font-medium hover:bg-gray-800/50 transition-colors">
+              <button 
+                onClick={openDemo}
+                className="group w-full max-w-xs rounded-full border border-gray-600 px-8 py-3 text-center font-medium transition-colors hover:bg-gray-800/50 sm:w-auto flex items-center justify-center gap-2"
+              >
+                <Play className="w-5 h-5 group-hover:text-blue-400 transition-colors" />
                 Watch Demo
               </button>
+              
+              <Modal isOpen={isDemoOpen} onClose={closeDemo} className="max-w-2xl">
+                <div className="p-2">
+                  <div className="text-center mb-4">
+                    <h2 className="text-xl font-bold bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent mb-2">
+                      RSA PM Pro Demo
+                    </h2>
+                  </div>
+                  
+                  <div className="relative">
+                    <LaptopMockup 
+                      screenshot={DemoImage} 
+                      alt="RSA PM Pro Dashboard Preview" 
+                      className="scale-90"
+                    />
+                  </div>
+                  
+                  <div className="mt-4 text-center">
+                    <div className="flex justify-center gap-3">
+                      <Link 
+                        href="/features"
+                        className="inline-flex items-center justify-center rounded-full border border-gray-700 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-gray-800/50"
+                        onClick={closeDemo}
+                      >
+                        Explore Features
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              </Modal>
             </div>
           </div>
         </main>
