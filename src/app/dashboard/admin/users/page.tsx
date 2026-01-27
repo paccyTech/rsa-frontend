@@ -21,7 +21,7 @@ import {
   FileText,
   Filter,
   Loader2,
-  MoreHorizontal,
+  Pencil,
   Plus,
   RefreshCcw,
   Search,
@@ -1048,9 +1048,9 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
                         <div className="flex items-center justify-end gap-2">
                           <button
                             onClick={() => openEdit(user)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-blue-300 hover:text-blue-600"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-blue-300 hover:text-blue-600"
                           >
-                            <MoreHorizontal className="h-3.5 w-3.5" /> Edit
+                            <Pencil className="h-3.5 w-3.5" /> Edit
                           </button>
                           <button
                             onClick={() => handleDelete(user.id)}

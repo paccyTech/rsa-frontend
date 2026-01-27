@@ -114,23 +114,44 @@ const formatDateTime = (date: Date) =>
     timeStyle: 'short',
   });
 
-type PdfCustomizationOptions = {
-  report: ReportResponse;
-  roleLabel: string;
-  rangeLabel: string;
-  summaryItems: ReportSummaryItem[];
-  narratives: Narrative[];
-  includeSummary: boolean;
-  includeNarratives: boolean;
-  includeSnapshot: boolean;
-  snapshot: Snapshot;
+type ProjectMember = {
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+};
+
+type ProjectTaskAssignee = ProjectMember & {
+  id?: string | number | null;
+};
+
+type ProjectTask = {
+  id?: string | number;
+  title?: string | null;
+  status?: string | null;
+  priority?: string | null;
+  dueDate?: string | null;
+  due_date?: string | null;
+  assignee?: ProjectTaskAssignee | null;
+};
+
+type ProjectWithDetails = {
+  name?: string | null;
+  code?: string | null;
+  department_name?: string | null;
+  status?: string | null;
+  start_date?: string | null;
+  startDate?: string | null;
+  end_date?: string | null;
+  endDate?: string | null;
+  contributors?: ProjectMember[] | string | null | { items?: ProjectMember[] };
+  tasks?: ProjectTask[] | string | null | { items?: ProjectTask[] };
+};
+
+type ProjectPortfolioPdfOptions = {
+  projects: ProjectWithDetails[];
   generatedBy: string;
   generatedAt: Date;
-  selectedTags: string[];
-  searchTerm: string;
-  selectedMetricKeys: string[];
-  appliedPeriodLabel: string;
-  visibleSections: SectionVisibility;
+  logoBytes: ArrayBuffer | null;
 };
 
 const currencyFormatter = new Intl.NumberFormat(undefined, {
@@ -167,410 +188,476 @@ const formatRangeLabel = (start: string, end: string, windowDays: number) => {
 
 const escapeCsv = (value: string) => `"${value.replace(/"/g, '""')}"`;
 
-const createExecutiveSummaryPdf = async (options: PdfCustomizationOptions) => {
-  const {
-    report,
-    roleLabel,
-    rangeLabel,
-    summaryItems,
-    narratives,
-    includeSummary,
-    includeNarratives,
-    includeSnapshot,
-    snapshot,
-    generatedBy,
-    generatedAt,
-    selectedTags,
-    searchTerm,
-    selectedMetricKeys,
-    appliedPeriodLabel,
-    visibleSections,
-  } = options;
+function ensureArray<T>(value: unknown): T[] {
+  if (!value) return [];
+  if (Array.isArray(value)) return value as T[];
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch (error) {
+      console.warn('Failed to parse array-like string value', error);
+      return [];
+    }
+  }
+  if (typeof value === 'object' && value && Array.isArray((value as { items?: unknown[] }).items)) {
+    return ((value as { items: unknown[] }).items ?? []) as T[];
+  }
+  return [];
+}
 
+const formatStatus = (value?: string | null) => {
+  if (!value) return 'Unknown';
+  return value
+    .toString()
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+};
+
+const formatDate = (value?: string | null) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return '—';
+  }
+  return date.toLocaleDateString();
+};
+
+const formatTimeline = (start?: string | null, end?: string | null) => {
+  const startLabel = formatDate(start);
+  const endLabel = formatDate(end);
+  if (startLabel === '—' && endLabel === '—') {
+    return '';
+  }
+  if (endLabel === '—') {
+    return `Starting ${startLabel}`;
+  }
+  if (startLabel === '—') {
+    return `Until ${endLabel}`;
+  }
+  return `${startLabel} – ${endLabel}`;
+};
+
+const formatName = (firstName?: string | null, lastName?: string | null, email?: string | null) => {
+  const full = `${firstName ?? ''} ${lastName ?? ''}`.trim();
+  if (full) return full;
+  if (email) return email;
+  return 'Unnamed member';
+};
+
+const formatAssignee = (assignee?: ProjectTaskAssignee | null) => {
+  if (!assignee) {
+    return 'Unassigned';
+  }
+  const name = formatName(assignee.firstName, assignee.lastName, assignee.email ?? null);
+  return assignee.email && name !== assignee.email ? `${name} (${assignee.email})` : name;
+};
+
+const createProjectPortfolioPdf = async ({
+  projects,
+  generatedBy,
+  generatedAt,
+  logoBytes,
+}: ProjectPortfolioPdfOptions) => {
   const doc = await PDFDocument.create();
   doc.setCreator('RSA Delivery Intelligence');
-  doc.setTitle(`RSA Delivery Report — ${report.period}`);
+  doc.setTitle('RSA Project Portfolio Report');
 
-  const page = doc.addPage([612, 792]);
-  const { width, height } = page.getSize();
-  const marginX = 48;
-  const marginY = 48;
-  const contentWidth = width - marginX * 2;
+  const pageWidth = 595.28; // A4 width in points
+  const pageHeight = 841.89; // A4 height in points
+  const margin = 50;
+  const contentWidth = pageWidth - margin * 2;
+  const lineHeight = 18;
 
-  const fontRegular = await doc.embedFont(StandardFonts.Helvetica);
-  const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const boldFont = await doc.embedFont(StandardFonts.HelveticaBold);
 
-  const accentBlue = rgb(59 / 255, 130 / 255, 246 / 255);
-  const slate900 = rgb(15 / 255, 23 / 255, 42 / 255);
-  const slate700 = rgb(51 / 255, 65 / 255, 85 / 255);
-  const slate600 = rgb(71 / 255, 85 / 255, 105 / 255);
-  const slate500 = rgb(100 / 255, 116 / 255, 139 / 255);
-  const slate300 = rgb(148 / 255, 163 / 255, 184 / 255);
-  const slate200 = rgb(203 / 255, 213 / 255, 225 / 255);
-  const slate100 = rgb(226 / 255, 232 / 255, 240 / 255);
-  const slate50 = rgb(248 / 255, 250 / 255, 252 / 255);
-
-  const headerHeight = 118;
-  const headerBottom = height - headerHeight;
-
-  page.drawRectangle({
-    x: 0,
-    y: headerBottom,
-    width,
-    height: headerHeight,
-    color: slate900,
-  });
-
-  let logoWidth = 0;
-  const logoBytes = await loadReportLogoBytes();
+  let logoImage: Awaited<ReturnType<typeof doc.embedPng>> | null = null;
   if (logoBytes) {
     try {
-      const logoImage = await doc.embedPng(logoBytes);
-      const logoHeight = 48;
-      logoWidth = (logoImage.width / logoImage.height) * logoHeight;
-      page.drawImage(logoImage, {
-        x: marginX,
-        y: headerBottom + (headerHeight - logoHeight) / 2,
-        width: logoWidth,
-        height: logoHeight,
-      });
+      logoImage = await doc.embedPng(logoBytes);
     } catch (error) {
       console.error('Unable to embed report logo asset', error);
     }
   }
 
-  const headerTextX = marginX + (logoWidth ? logoWidth + 20 : 0);
-  let headerY = height - 42;
+  const brandPrimary = rgb(0.1, 0.32, 0.6);
+  const textPrimary = rgb(0.12, 0.14, 0.18);
+  const textSecondary = rgb(0.45, 0.48, 0.58);
+  const dividerColor = rgb(0.85, 0.88, 0.92);
 
-  const drawHeaderLine = (text: string, size: number, color = slate100) => {
-    page.drawText(text, {
-      x: headerTextX,
-      y: headerY,
-      size,
-      font: size >= 18 ? fontBold : fontRegular,
-      color,
-    });
-    headerY -= size >= 18 ? 20 : 16;
-  };
+  const pages = [] as ReturnType<typeof doc.addPage>[];
+  let page: ReturnType<typeof doc.addPage> | null = null;
+  let cursorY = 0;
 
-  drawHeaderLine('Delivery Intelligence Report', 20, rgb(1, 1, 1));
-  drawHeaderLine(`Role · ${roleLabel || 'Report viewer'}`, 12);
-  drawHeaderLine(`Period · ${report.period} (${appliedPeriodLabel})`, 12);
-  drawHeaderLine(`Range · ${rangeLabel || 'Selected period'}`, 12);
-  drawHeaderLine(`Generated by ${generatedBy} on ${formatDateTime(generatedAt)}`, 11, slate300);
+  const wrapText = (text: string, maxWidth: number, activeFont: typeof font, size: number) => {
+    const normalized = text.replace(/\s+/g, ' ').trim();
+    if (!normalized) return [] as string[];
 
-  let cursorY = headerBottom - 28;
+    const words = normalized.split(' ');
+    const lines: string[] = [];
+    let currentLine = '';
 
-  const visibleSectionLabels = Object.entries(visibleSections)
-    .filter(([, isVisible]) => isVisible)
-    .map(([key]) => sectionLabelMap[key as keyof SectionVisibility]);
-
-  const metricTitles = summaryItems.map((item) => item.title);
-
-  const filterSummaries = [
-    `Applied period · ${appliedPeriodLabel}`,
-    `Sections · ${visibleSectionLabels.length ? visibleSectionLabels.join(', ') : 'None'}`,
-    `Metrics · ${metricTitles.length ? metricTitles.join(', ') : 'None'}`,
-    `Tags · ${selectedTags.length ? selectedTags.join(', ') : 'None'}`,
-    `Search · ${searchTerm ? `"${searchTerm}"` : 'None'}`,
-  ];
-
-  const filtersBoxHeight = filterSummaries.length * 16 + 32;
-  const filtersBoxTop = cursorY;
-  const filtersBoxBottom = filtersBoxTop - filtersBoxHeight;
-
-  page.drawRectangle({
-    x: marginX,
-    y: filtersBoxBottom,
-    width: contentWidth,
-    height: filtersBoxHeight,
-    color: slate50,
-    borderColor: slate200,
-    borderWidth: 1,
-  });
-
-  let filtersLineY = filtersBoxTop - 18;
-  filterSummaries.forEach((line) => {
-    page.drawText(line, {
-      x: marginX + 16,
-      y: filtersLineY,
-      size: 11,
-      font: fontRegular,
-      color: slate600,
-    });
-    filtersLineY -= 14;
-  });
-
-  cursorY = filtersBoxBottom - 32;
-
-  const drawSectionHeading = (label: string) => {
-    page.drawText(label, {
-      x: marginX,
-      y: cursorY,
-      size: 14,
-      font: fontBold,
-      color: slate900,
-    });
-    cursorY -= 22;
-  };
-
-  const drawEmptyState = (message: string) => {
-    const boxHeight = 54;
-    const boxBottom = cursorY - boxHeight;
-    page.drawRectangle({
-      x: marginX,
-      y: boxBottom,
-      width: contentWidth,
-      height: boxHeight,
-      color: slate50,
-      borderColor: slate200,
-      borderWidth: 1,
-    });
-    page.drawText(message, {
-      x: marginX + 16,
-      y: cursorY - 28,
-      size: 11,
-      font: fontRegular,
-      color: slate500,
-    });
-    cursorY = boxBottom - 28;
-  };
-
-  const drawWrappedText = (
-    text: string,
-    {
-      x,
-      y,
-      size = 11,
-      color = slate600,
-      lineHeight = size + 4,
-      maxWidth = contentWidth,
-      font = fontRegular,
-    }: {
-      x: number;
-      y: number;
-      size?: number;
-      color?: ReturnType<typeof rgb>;
-      lineHeight?: number;
-      maxWidth?: number;
-      font?: typeof fontRegular;
-    },
-  ) => {
-    let currentY = y;
-    let line = '';
-    const words = text.split(/\s+/);
+    const pushHardBreak = (segment: string) => {
+      if (!segment) return;
+      let working = '';
+      for (const char of segment) {
+        const next = working + char;
+        if (activeFont.widthOfTextAtSize(next, size) <= maxWidth || !working) {
+          working = next;
+        } else {
+          lines.push(working);
+          working = char;
+        }
+      }
+      if (working) {
+        lines.push(working);
+      }
+    };
 
     words.forEach((word) => {
-      const nextLine = line ? `${line} ${word}` : word;
-      const lineWidth = font.widthOfTextAtSize(nextLine, size);
-      if (lineWidth > maxWidth && line) {
-        page.drawText(line, { x, y: currentY, size, font, color });
-        currentY -= lineHeight;
-        line = word;
-      } else if (lineWidth > maxWidth) {
-        page.drawText(nextLine, { x, y: currentY, size, font, color });
-        currentY -= lineHeight;
-        line = '';
+      const trialLine = currentLine ? `${currentLine} ${word}` : word;
+      if (activeFont.widthOfTextAtSize(trialLine, size) <= maxWidth) {
+        currentLine = trialLine;
+        return;
+      }
+
+      if (currentLine) {
+        lines.push(currentLine);
+      }
+
+      if (activeFont.widthOfTextAtSize(word, size) <= maxWidth) {
+        currentLine = word;
       } else {
-        line = nextLine;
+        pushHardBreak(word);
+        currentLine = '';
       }
     });
 
-    if (line) {
-      page.drawText(line, { x, y: currentY, size, font, color });
-      currentY -= lineHeight;
+    if (currentLine) {
+      lines.push(currentLine);
     }
 
-    return currentY;
+    return lines;
   };
 
-  if (includeSummary) {
-    drawSectionHeading('Key metrics');
+  const drawHeader = (targetPage: ReturnType<typeof doc.addPage>) => {
+    cursorY = pageHeight - margin;
 
-    if (!summaryItems.length) {
-      drawEmptyState('No key metrics match the applied filters.');
-    } else {
-      const cardsPerRow = 2;
-      const cardGap = 16;
-      const cardWidth = (contentWidth - cardGap) / cardsPerRow;
-      const cardHeight = 90;
-      let lowestCardBottom = cursorY;
-
-      summaryItems.forEach((item, index) => {
-        const row = Math.floor(index / cardsPerRow);
-        const col = index % cardsPerRow;
-        const cardTop = cursorY - row * (cardHeight + cardGap);
-        const cardBottom = cardTop - cardHeight;
-        const cardLeft = marginX + col * (cardWidth + cardGap);
-
-        page.drawRectangle({
-          x: cardLeft,
-          y: cardBottom,
-          width: cardWidth,
-          height: cardHeight,
-          color: rgb(241 / 255, 245 / 255, 249 / 255),
-          borderColor: slate200,
-          borderWidth: 1,
-        });
-
-        page.drawText(item.title.toUpperCase(), {
-          x: cardLeft + 16,
-          y: cardTop - 20,
-          size: 9,
-          font: fontBold,
-          color: slate600,
-        });
-
-        page.drawText(formatSummaryValue(item), {
-          x: cardLeft + 16,
-          y: cardTop - 42,
-          size: 18,
-          font: fontBold,
-          color: slate900,
-        });
-
-        page.drawText(item.delta, {
-          x: cardLeft + 16,
-          y: cardTop - 62,
-          size: 10,
-          font: fontRegular,
-          color: accentBlue,
-        });
-
-        lowestCardBottom = Math.min(lowestCardBottom, cardBottom);
+    if (logoImage) {
+      const logoDims = logoImage.scale(0.12);
+      targetPage.drawImage(logoImage, {
+        x: margin,
+        y: cursorY - logoDims.height,
+        width: logoDims.width,
+        height: logoDims.height,
       });
-
-      const rows = Math.ceil(summaryItems.length / cardsPerRow);
-      const totalHeight = rows * cardHeight + (rows - 1) * cardGap;
-      cursorY = cursorY - totalHeight - 32;
+      cursorY -= logoDims.height + lineHeight * 0.4;
     }
-  }
 
-  if (includeNarratives) {
-    drawSectionHeading('Narrative highlights');
+    targetPage.drawText('PROJECT PORTFOLIO REPORT', {
+      x: margin,
+      y: cursorY,
+      size: 18,
+      font: boldFont,
+      color: brandPrimary,
+    });
+    cursorY -= lineHeight * 1.2;
 
-    if (!narratives.length) {
-      drawEmptyState('No narratives matched the applied filters.');
-    } else {
-      const cappedNarratives = narratives.slice(0, 3);
-      cappedNarratives.forEach((story, index) => {
-        page.drawText(story.heading, {
-          x: marginX,
-          y: cursorY,
-          size: 12,
-          font: fontBold,
-          color: slate900,
-        });
+    targetPage.drawText('Projects, tasks, and assignment overview', {
+      x: margin,
+      y: cursorY,
+      size: 11,
+      font,
+      color: textSecondary,
+    });
+    cursorY -= lineHeight * 1.2;
 
-        cursorY -= 18;
-        cursorY = drawWrappedText(story.body, {
-          x: marginX,
-          y: cursorY,
-          size: 11,
-          color: slate600,
-          lineHeight: 14,
-        }) - 4;
+    targetPage.drawText(`Generated by ${generatedBy}`, {
+      x: margin,
+      y: cursorY,
+      size: 10,
+      font,
+      color: textSecondary,
+    });
+    cursorY -= lineHeight * 0.9;
 
-        page.drawText(`Tags · ${story.tags.join(' · ')}`, {
-          x: marginX,
-          y: cursorY,
-          size: 10,
-          font: fontRegular,
-          color: accentBlue,
-        });
-        cursorY -= 22;
+    targetPage.drawText(`Generated on ${generatedAt.toLocaleString()}`, {
+      x: margin,
+      y: cursorY,
+      size: 10,
+      font,
+      color: textSecondary,
+    });
+    cursorY -= lineHeight * 1.1;
 
-        if (index < cappedNarratives.length - 1) {
-          page.drawLine({
-            start: { x: marginX, y: cursorY },
-            end: { x: marginX + contentWidth, y: cursorY },
-            thickness: 1,
-            color: slate200,
-          });
-          cursorY -= 18;
-        }
-      });
-
-      if (narratives.length > cappedNarratives.length) {
-        page.drawText(
-          `+${narratives.length - cappedNarratives.length} additional narrative$${
-            narratives.length - cappedNarratives.length === 1 ? '' : 's'
-          } available in the dashboard`,
-          {
-            x: marginX,
-            y: cursorY,
-            size: 10,
-            font: fontRegular,
-            color: slate500,
-          },
-        );
-        cursorY -= 22;
-      }
-    }
-  }
-
-  if (includeSnapshot) {
-    drawSectionHeading('Delivery snapshot');
-
-    const snapshotItems = [
-      { label: 'Launches shipped', value: snapshot.launchesShipped.toString() },
-      { label: 'Active squads', value: snapshot.activeSquads.toString() },
-      { label: 'Escalations resolved', value: snapshot.escalationsResolved.toString() },
-    ];
-
-    const rowHeight = 56;
-    let lowestRowBottom = cursorY;
-
-    snapshotItems.forEach((item, index) => {
-      const rowTop = cursorY - index * (rowHeight + 12);
-      const rowBottom = rowTop - rowHeight;
-
-      page.drawRectangle({
-        x: marginX,
-        y: rowBottom,
-        width: contentWidth,
-        height: rowHeight,
-        color: rgb(239 / 255, 246 / 255, 255 / 255),
-        borderColor: accentBlue,
-        borderWidth: 1,
-      });
-
-      page.drawText(item.label, {
-        x: marginX + 18,
-        y: rowTop - 18,
-        size: 11,
-        font: fontRegular,
-        color: slate700,
-      });
-
-      page.drawText(item.value, {
-        x: marginX + contentWidth - 60,
-        y: rowTop - 34,
-        size: 16,
-        font: fontBold,
-        color: slate900,
-      });
-
-      lowestRowBottom = Math.min(lowestRowBottom, rowBottom);
+    targetPage.drawLine({
+      start: { x: margin, y: cursorY },
+      end: { x: pageWidth - margin, y: cursorY },
+      thickness: 1,
+      color: dividerColor,
     });
 
-    cursorY = lowestRowBottom - 32;
-  }
+    cursorY -= lineHeight;
+  };
 
-  const footerY = Math.max(cursorY, marginY);
-  page.drawLine({
-    start: { x: marginX, y: footerY },
-    end: { x: marginX + contentWidth, y: footerY },
-    thickness: 1,
-    color: slate200,
+  const createPage = () => {
+    const newPage = doc.addPage([pageWidth, pageHeight]);
+    pages.push(newPage);
+    drawHeader(newPage);
+    return newPage;
+  };
+
+  const ensureSpace = (height: number) => {
+    if (!page) {
+      page = createPage();
+    } else if (cursorY - height < margin) {
+      page = createPage();
+    }
+  };
+
+  const drawParagraph = ({
+    text,
+    indent = 0,
+    size = 11,
+    color = textPrimary,
+    weight = 'regular',
+    bullet = false,
+    lineGap = 0.3,
+  }: {
+    text: string;
+    indent?: number;
+    size?: number;
+    color?: ReturnType<typeof rgb>;
+    weight?: 'regular' | 'bold';
+    bullet?: boolean;
+    lineGap?: number;
+  }) => {
+    if (!page) {
+      page = createPage();
+    }
+
+    const activeFont = weight === 'bold' ? boldFont : font;
+    const bulletOffset = bullet ? 12 : 0;
+    const availableWidth = contentWidth - indent - bulletOffset;
+    const lines = wrapText(text, availableWidth, activeFont, size);
+    if (!lines.length) return;
+
+    const totalHeight = lines.length * lineHeight + lineGap * lineHeight;
+    ensureSpace(totalHeight);
+
+    lines.forEach((line, index) => {
+      const y = cursorY;
+      if (bullet && index === 0) {
+        page!.drawText('•', {
+          x: margin + indent,
+          y,
+          size,
+          font: activeFont,
+          color,
+        });
+      }
+
+      page!.drawText(line, {
+        x: margin + indent + bulletOffset,
+        y,
+        size,
+        font: activeFont,
+        color,
+      });
+
+      cursorY -= lineHeight;
+    });
+
+    cursorY -= lineGap * lineHeight;
+  };
+
+  const projectTaskTotals = projects.reduce(
+    (acc, project) => {
+      const tasks = ensureArray<ProjectTask>(project.tasks);
+      acc.totalTasks += tasks.length;
+      tasks.forEach((task) => {
+        const assignee = task?.assignee;
+        if (assignee) {
+          const key = assignee.id ?? assignee.email ?? formatName(assignee.firstName, assignee.lastName, assignee.email);
+          if (!acc.assignedMembers.has(key)) {
+            acc.assignedMembers.set(key, assignee);
+          }
+        }
+      });
+      return acc;
+    },
+    {
+      totalProjects: projects.length,
+      totalTasks: 0,
+      assignedMembers: new Map<unknown, ProjectTaskAssignee | ProjectMember>(),
+    },
+  );
+
+  ensureSpace(lineHeight * 2);
+  drawParagraph({
+    text: `Overview: ${projectTaskTotals.totalProjects} projects · ${projectTaskTotals.totalTasks} tasks · ${projectTaskTotals.assignedMembers.size} assignees`,
+    size: 12,
+    color: textPrimary,
+    weight: 'bold',
+    lineGap: 0.6,
   });
 
-  page.drawText('Prepared via RSA Delivery Intelligence', {
-    x: marginX,
-    y: footerY - 18,
-    size: 10,
-    font: fontRegular,
-    color: slate500,
+  if (!projects.length) {
+    drawParagraph({
+      text: 'No projects are currently available. Create a project to generate a report.',
+      size: 11,
+      color: textSecondary,
+    });
+  } else {
+    projects.forEach((project, index) => {
+      ensureSpace(lineHeight * 4);
+      page!.drawText(project.name?.trim() || 'Untitled project', {
+        x: margin,
+        y: cursorY,
+        size: 14,
+        font: boldFont,
+        color: brandPrimary,
+      });
+      cursorY -= lineHeight * 1.2;
+
+      const metaParts: string[] = [];
+      if (project.code) {
+        metaParts.push(`Code: ${project.code}`);
+      }
+      if (project.department_name) {
+        metaParts.push(`Department: ${project.department_name}`);
+      }
+      if (project.status) {
+        metaParts.push(`Status: ${formatStatus(project.status)}`);
+      }
+      if (metaParts.length) {
+        drawParagraph({
+          text: metaParts.join('  •  '),
+          size: 11,
+          color: textSecondary,
+          lineGap: 0.4,
+        });
+      }
+
+      const timeline = formatTimeline(project.start_date ?? project.startDate ?? null, project.end_date ?? project.endDate ?? null);
+      if (timeline) {
+        drawParagraph({
+          text: `Timeline: ${timeline}`,
+          size: 11,
+          color: textSecondary,
+          lineGap: 0.6,
+        });
+      }
+
+      const members = ensureArray<ProjectMember>(project.contributors).filter(Boolean);
+      if (members.length) {
+        const teamLine = members.map((member) => formatName(member.firstName, member.lastName, member.email)).join(', ');
+        drawParagraph({
+          text: `Team: ${teamLine}`,
+          size: 11,
+          color: textSecondary,
+          lineGap: 0.6,
+        });
+      }
+
+      const tasks = ensureArray<ProjectTask>(project.tasks).filter(Boolean);
+      const completedCount = tasks.filter((task) => task?.status === 'done').length;
+      if (tasks.length) {
+        const outstanding = tasks.length - completedCount;
+        drawParagraph({
+          text: `Tasks summary: ${tasks.length} total · ${completedCount} completed · ${outstanding} outstanding`,
+          size: 11,
+          color: textSecondary,
+          lineGap: 0.6,
+        });
+      }
+
+      ensureSpace(lineHeight * 2);
+      page!.drawText('Tasks', {
+        x: margin,
+        y: cursorY,
+        size: 12,
+        font: boldFont,
+        color: textPrimary,
+      });
+      cursorY -= lineHeight;
+
+      if (!tasks.length) {
+        drawParagraph({
+          text: 'No tasks recorded for this project yet.',
+          indent: 10,
+          size: 11,
+          color: textSecondary,
+          lineGap: 0.6,
+        });
+      } else {
+        tasks.forEach((task) => {
+          const statusLabel = formatStatus(task?.status ?? undefined);
+          const priorityLabel = task?.priority ? formatStatus(task.priority) : '';
+          const dueLabel = formatDate(task?.dueDate ?? task?.due_date ?? undefined);
+
+          const descriptors = [
+            `Status: ${statusLabel}`,
+            priorityLabel ? `Priority: ${priorityLabel}` : null,
+            dueLabel !== '—' ? `Due: ${dueLabel}` : null,
+          ].filter(Boolean) as string[];
+
+          const summary = descriptors.length ? descriptors.join(' · ') : null;
+          drawParagraph({
+            text: task?.title?.trim() || 'Untitled task',
+            indent: 10,
+            size: 11,
+            color: textPrimary,
+            bullet: true,
+            lineGap: summary ? 0.1 : 0.5,
+            weight: 'bold',
+          });
+
+          drawParagraph({
+            text: `Assigned to: ${formatAssignee(task?.assignee)}`,
+            indent: 24,
+            size: 10,
+            color: textSecondary,
+            lineGap: 0.4,
+          });
+
+          if (summary) {
+            drawParagraph({
+              text: summary,
+              indent: 24,
+              size: 10,
+              color: textSecondary,
+              lineGap: 0.6,
+            });
+          } else {
+            cursorY -= lineHeight * 0.3;
+          }
+        });
+      }
+
+      if (index !== projects.length - 1) {
+        ensureSpace(lineHeight * 1.5);
+        page!.drawLine({
+          start: { x: margin, y: cursorY },
+          end: { x: pageWidth - margin, y: cursorY },
+          thickness: 0.5,
+          color: dividerColor,
+        });
+        cursorY -= lineHeight;
+      }
+    });
+  }
+
+  pages.forEach((targetPage, index) => {
+    targetPage.drawText(`Page ${index + 1} of ${pages.length}`, {
+      x: pageWidth - margin - 110,
+      y: margin - 12,
+      size: 10,
+      font,
+      color: textSecondary,
+    });
   });
 
   const pdfBytes = await doc.save();
@@ -800,30 +887,35 @@ export default function ReportPage() {
       let fileName: string;
       const safeRangeLabel = rangeLabel || 'Selected period';
       switch (preset.label) {
-        case 'Executive summary (PDF)':
-          blob = await createExecutiveSummaryPdf({
-            report,
-            roleLabel,
-            rangeLabel: safeRangeLabel,
-            summaryItems: filteredSummary,
-            narratives: filteredNarratives,
-            includeSummary: visibleSections.summary,
-            includeNarratives: visibleSections.narratives,
-            includeSnapshot: visibleSections.snapshot,
-            snapshot: report.snapshot,
-            generatedBy:
-              user && (user.firstName || user.lastName)
-                ? `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim()
-                : user?.email ?? 'RSA user',
-            generatedAt: new Date(),
-            selectedTags,
-            searchTerm,
-            selectedMetricKeys,
-            appliedPeriodLabel: periodLabel,
-            visibleSections,
+        case 'Executive summary (PDF)': {
+          const projectsResponse = await fetch(`${API_BASE}/api/projects`, {
+            credentials: 'include',
           });
-          fileName = `rsa-report-executive-summary-${report.period}.pdf`;
+          if (!projectsResponse.ok) {
+            const data = await projectsResponse.json().catch(() => ({}));
+            throw new Error(data.message || 'Unable to load projects for PDF export');
+          }
+
+          const projectsPayload = await projectsResponse.json();
+          const projectList = Array.isArray(projectsPayload?.data)
+            ? (projectsPayload.data as ProjectWithDetails[])
+            : [];
+
+          const logoBytes = await loadReportLogoBytes();
+          const generatedByLabel =
+            user && (user.firstName || user.lastName)
+              ? `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim()
+              : user?.email ?? 'RSA user';
+
+          blob = await createProjectPortfolioPdf({
+            projects: projectList,
+            generatedBy: generatedByLabel,
+            generatedAt: new Date(),
+            logoBytes,
+          });
+          fileName = `rsa-project-portfolio-${report.period}.pdf`;
           break;
+        }
         case 'Raw data (CSV)':
           blob = createRawDataCsv(report, safeRangeLabel);
           fileName = `rsa-report-raw-data-${report.period}.csv`;
@@ -1167,4 +1259,4 @@ export default function ReportPage() {
       </section>
     </div>
   );
-}
+};

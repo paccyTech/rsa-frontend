@@ -135,13 +135,13 @@ export default function MaintenanceControlsPage() {
               <button
                 type="button"
                 onClick={() => setEnabled((current) => !current)}
-                className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold transition $
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition shadow focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
                   enabled
-                    ? 'border-rose-200 bg-rose-50 text-rose-600 hover:border-rose-300'
-                    : 'border-emerald-200 bg-emerald-50 text-emerald-600 hover:border-emerald-300'
+                    ? 'border-rose-500 bg-gradient-to-r from-rose-500 to-rose-600 text-white hover:from-rose-500 hover:to-rose-500 focus-visible:outline-rose-400'
+                    : 'border-emerald-500 bg-gradient-to-r from-emerald-400 to-emerald-600 text-white hover:from-emerald-400 hover:to-emerald-500 focus-visible:outline-emerald-400'
                 }`}
               >
-                {enabled ? <ToggleRight className="h-4 w-4" /> : <ToggleLeft className="h-4 w-4" />}
+                {enabled ? <ToggleRight className="h-5 w-5" /> : <ToggleLeft className="h-5 w-5" />}
                 {enabled ? 'Maintenance enabled' : 'Maintenance disabled'}
               </button>
             </div>
