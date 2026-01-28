@@ -1,12 +1,16 @@
-'use client';
 
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
 import { ShieldAlert } from 'lucide-react';
 
-export default function MaintenancePage() {
-  const searchParams = useSearchParams();
-  const message = searchParams.get('message');
+type SearchParams = {
+  message?: string | string[];
+};
+
+export default function MaintenancePage({ searchParams }: { searchParams: SearchParams }) {
+  const rawMessage = Array.isArray(searchParams.message)
+    ? searchParams.message[0]
+    : searchParams.message;
+  const message = rawMessage ?? null;
 
   const displayMessage = message?.trim()?.length
     ? message
