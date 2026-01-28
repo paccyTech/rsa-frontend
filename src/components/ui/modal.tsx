@@ -34,8 +34,9 @@ export function Modal({ isOpen, onClose, children, title, className = '' }: Moda
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto">
       {/* Backdrop */}
+      {/* Removed backdrop background to only show laptop in modal */}
       <div 
-        className="fixed inset-0 bg-black/70 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-transparent backdrop-blur-sm transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
