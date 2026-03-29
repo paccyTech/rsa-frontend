@@ -827,7 +827,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </div>
             )}
             <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white/90 px-3 py-2 shadow-sm">
-              {user?.avatarUrl ? (
+              {isSuperAdmin ? (
+                <img
+                  src="/logo1.png"
+                  alt="Super Admin"
+                  className="h-9 w-9 rounded-full object-cover"
+                />
+              ) : user?.avatarUrl ? (
                 <img
                   src={user.avatarUrl}
                   alt={`${displayName}'s avatar`}

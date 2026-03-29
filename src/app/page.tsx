@@ -40,8 +40,8 @@ export default function Home() {
       <div className="relative z-10 min-h-screen flex flex-col">
         {/* Header */}
         <header className="container mx-auto px-6 py-6 sm:py-8">
-          <div className="flex items-center justify-between h-16">
-            <div className="relative h-full w-32 sm:w-48">
+          <div className="flex items-center justify-between h-24">
+            <div className="relative h-full w-96 sm:w-[32rem]">
               <Image 
                 src="/rsa-white-logo.png"
                 alt="KPI Tracker Pro" 

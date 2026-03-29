@@ -1731,10 +1731,10 @@ function ProjectPageContent() {
                           <img
                             src={member.avatarUrl}
                             alt={member.name}
-                            className="h-10 w-10 rounded-full object-cover"
+                            className="h-14 w-14 rounded-full object-cover"
                           />
                         ) : (
-                          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold uppercase text-slate-600">
+                          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold uppercase text-slate-600">
                             {member.initials}
                           </span>
                         )}

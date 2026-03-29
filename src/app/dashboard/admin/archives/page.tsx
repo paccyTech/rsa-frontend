@@ -372,10 +372,10 @@ const ArchivesPage = () => {
                               <img
                                 src={member.avatarUrl}
                                 alt={member.email}
-                                className="h-10 w-10 rounded-full object-cover"
+                                className="h-14 w-14 rounded-full object-cover"
                               />
                             ) : (
-                              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-indigo-500 text-sm font-semibold text-white">
+                              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-indigo-500 text-sm font-semibold text-white">
                                 {initialsForContributor(member)}
                               </span>
                             )}

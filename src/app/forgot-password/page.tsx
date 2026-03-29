@@ -41,26 +41,47 @@ export default function ForgotPassword() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email) return;
-    
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setMessage({ text: 'Please enter your email address.', type: 'error' });
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setMessage({ text: 'Please enter a valid email address.', type: 'error' });
+      return;
+    }
+
     setIsLoading(true);
     setMessage(null);
-    
+
     try {
       const response = await fetch(`${API_BASE}/api/auth/forgot-password`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email: trimmedEmail }),
       });
-      
-      const data = await response.json();
-      
+
+      const data = await response
+        .json()
+        .catch(() => ({ message: null }));
+
       if (!response.ok) {
-        throw new Error(data.message || 'Something went wrong');
+        const message =
+          typeof data?.message === 'string' && data.message.trim().length
+            ? data.message.trim()
+            : Array.isArray(data?.errors) && data.errors.length
+              ? data.errors
+                  .map((error: { msg?: string; message?: string }) => (error.msg || error.message || '').trim())
+                  .filter(Boolean)
+                  .join('\n')
+              : 'Failed to send reset email. Please try again later.';
+
+        throw new Error(message);
       }
-      
+
       setMessage({
         text: 'If an account with that email exists, you will receive a password reset link.',
         type: 'success'

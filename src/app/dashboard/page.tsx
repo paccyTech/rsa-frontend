@@ -824,7 +824,7 @@ export default function DashboardPage() {
                     <li key={segment.label} className="flex items-center gap-3">
                       <span className="relative inline-flex h-3 w-3 items-center justify-center">
                         <span className="absolute h-full w-full rounded-full bg-slate-200" />
-                        <span className={`relative h-2 w-2 rounded-full`} style={{ backgroundColor: segment.color }} />
+                        <span className={`relative h-3 w-3 rounded-full`} style={{ backgroundColor: segment.color }} />
                       </span>
                       <div>
                         <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{segment.label}</p>
@@ -950,7 +950,7 @@ export default function DashboardPage() {
                       teamFocus.map((person) => (
                         <div key={person.id} className="flex items-center justify-between">
                           <div className="flex items-center gap-4">
-                            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-600">
+                            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-600">
                               {person.name
                                 .split(' ')
                                 .filter(Boolean)

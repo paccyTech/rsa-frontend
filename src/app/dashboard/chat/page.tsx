@@ -461,12 +461,12 @@ const MessagePanel = () => {
                   key={member.user_id}
                   src={member.avatar_url}
                   alt={name}
-                  className="h-10 w-10 rounded-full border-2 border-white object-cover shadow-sm"
+                  className="h-14 w-14 rounded-full border-2 border-white object-cover shadow-sm"
                 />
               ) : (
                 <div
                   key={member.user_id}
-                  className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-blue-500/70 to-blue-600 text-xs font-semibold uppercase tracking-wide text-white shadow-sm"
+                  className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-blue-500/70 to-blue-600 text-xs font-semibold uppercase tracking-wide text-white shadow-sm"
                 >
                   {initials}
                 </div>

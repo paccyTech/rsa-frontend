@@ -449,7 +449,7 @@ export default function PerformancePage() {
   if (authLoading || loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-white px-6">
-        <div className="flex items-center gap-3 rounded-full border border-slate-200 px-6 py-3 text-sm font-semibold text-slate-500">
+        <div className="flex items-center gap-2 rounded-full border border-slate-200 px-6 py-3 text-sm font-semibold text-slate-500">
           <Loader2 className="h-4 w-4 animate-spin text-emerald-500" /> Loading performance pulse…
         </div>
       </main>

@@ -121,7 +121,7 @@ const AuditLogsPage = () => {
         <img
           src={log.user_avatar_url}
           alt={log.user_email ?? 'User avatar'}
-          className="h-10 w-10 rounded-full object-cover"
+          className="h-14 w-14 rounded-full object-cover"
         />
       );
     }
@@ -130,7 +130,7 @@ const AuditLogsPage = () => {
       (log.user_first_name?.charAt(0) ?? '') + (log.user_last_name?.charAt(0) ?? log.user_email?.charAt(0) ?? 'U');
 
     return (
-      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-slate-500 via-blue-500 to-indigo-500 text-sm font-semibold text-white">
+      <div className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-slate-500 via-blue-500 to-indigo-500 text-sm font-semibold text-white">
         {initials.toUpperCase()}
       </div>
     );

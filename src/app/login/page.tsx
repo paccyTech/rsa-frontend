@@ -92,7 +92,7 @@ export default function LoginPage() {
       }`}>
         {/* Left side - Logo */}
         <div className="hidden lg:flex w-1/2 items-center justify-center p-12 relative">
-          <div className="relative w-full max-w-md h-96">
+          <div className="relative w-full max-w-lg h-[28rem]">
             <div className="absolute inset-0 bg-blue-600/10 rounded-full blur-3xl"></div>
             <div className="relative w-full h-full">
               <Image 
@@ -112,7 +112,7 @@ export default function LoginPage() {
             isLoaded ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-8'
           }`}>
             <div className="lg:hidden mb-12 flex justify-center">
-              <Link href="/" className="relative w-48 h-16">
+              <Link href="/" className="relative w-56 h-20">
                 <Image 
                   src="/rsa-white-logo.png" 
                   alt="Rwanda Space Agency" 

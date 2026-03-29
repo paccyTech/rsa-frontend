@@ -2,14 +2,15 @@
 import Link from 'next/link';
 import { ShieldAlert } from 'lucide-react';
 
-type SearchParams = {
+type SearchParams = Promise<{
   message?: string | string[];
-};
+}>;
 
-export default function MaintenancePage({ searchParams }: { searchParams: SearchParams }) {
-  const rawMessage = Array.isArray(searchParams.message)
-    ? searchParams.message[0]
-    : searchParams.message;
+export default async function MaintenancePage({ searchParams }: { searchParams: SearchParams }) {
+  const resolvedSearchParams = await searchParams;
+  const rawMessage = Array.isArray(resolvedSearchParams.message)
+    ? resolvedSearchParams.message[0]
+    : resolvedSearchParams.message;
   const message = rawMessage ?? null;
 
   const displayMessage = message?.trim()?.length

@@ -346,7 +346,7 @@ const createProjectPortfolioPdf = async ({
     cursorY = pageHeight - margin;
 
     if (logoImage) {
-      const logoDims = logoImage.scale(0.12);
+      const logoDims = logoImage.scale(0.20);
       targetPage.drawImage(logoImage, {
         x: margin,
         y: cursorY - logoDims.height,

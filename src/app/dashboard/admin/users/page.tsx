@@ -230,6 +230,8 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
   const [exportingPdf, setExportingPdf] = useState(false);
   const [metrics, setMetrics] = useState<DashboardStats | null>(null);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [userToDelete, setUserToDelete] = useState<ManagedUser | null>(null);
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { showToast } = useToast();
@@ -525,15 +527,19 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
       return;
     }
 
-    if (!window.confirm('Delete this user? This action cannot be undone.')) {
-      return;
-    }
+    setUserToDelete(target || null);
+    setDeleteModalOpen(true);
+  };
 
-    setDeletingUserId(userId);
+  const confirmDelete = async () => {
+    if (!userToDelete) return;
+
+    setDeletingUserId(userToDelete.id);
     setError(null);
+    setDeleteModalOpen(false);
 
     try {
-      const response = await fetch(`${API_BASE}/api/users/${userId}`, {
+      const response = await fetch(`${API_BASE}/api/users/${userToDelete.id}`, {
         method: 'DELETE',
         credentials: 'include',
       });
@@ -549,7 +555,13 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
       setError(err instanceof Error ? err.message : 'Unexpected error deleting user');
     } finally {
       setDeletingUserId(null);
+      setUserToDelete(null);
     }
+  };
+
+  const cancelDelete = () => {
+    setDeleteModalOpen(false);
+    setUserToDelete(null);
   };
 
   const performBulkRequest = async (
@@ -1011,10 +1023,10 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
                             <img
                               src={user.avatar_url}
                               alt={fullName || user.email}
-                              className="h-10 w-10 rounded-full object-cover"
+                              className="h-14 w-14 rounded-full object-cover"
                             />
                           ) : (
-                            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 via-purple-500 to-pink-500 text-sm font-semibold uppercase text-white">
+                            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 via-purple-500 to-pink-500 text-sm font-semibold uppercase text-white">
                               {initials || user.email[0] || '?'}
                             </div>
                           )}
@@ -1213,6 +1225,75 @@ function ManageUsersView({ currentUserId }: { currentUserId: string }) {
       )}
 
       <PermissionsModal open={permissionsModalOpen} onClose={() => setPermissionsModalOpen(false)} />
+
+      <DeleteConfirmationModal
+        open={deleteModalOpen}
+        user={userToDelete}
+        onClose={cancelDelete}
+        onConfirm={confirmDelete}
+        isDeleting={deletingUserId === userToDelete?.id}
+      />
+    </div>
+  );
+}
+
+function DeleteConfirmationModal({
+  open,
+  user,
+  onClose,
+  onConfirm,
+  isDeleting,
+}: {
+  open: boolean;
+  user: ManagedUser | null;
+  onClose: () => void;
+  onConfirm: () => void;
+  isDeleting: boolean;
+}) {
+  if (!open || !user) return null;
+
+  const fullName = `${user.first_name ?? ''} ${user.last_name ?? ''}`.trim() || user.email;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 px-4 py-8 backdrop-blur">
+      <div className="relative w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+        <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100">
+          <Trash2 className="h-6 w-6 text-rose-600" />
+        </div>
+
+        <h2 className="text-xl font-semibold text-slate-900">Delete user account?</h2>
+        <p className="mt-2 text-sm text-slate-500">
+          This will permanently delete <span className="font-semibold text-slate-700">{fullName}</span>.
+          All their conversations and messages will also be removed. This action cannot be undone.
+        </p>
+
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <button
+            onClick={onConfirm}
+            disabled={isDeleting}
+            className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white shadow transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-70"
+          >
+            {isDeleting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Deleting…
+              </>
+            ) : (
+              <>
+                <Trash2 className="h-4 w-4" />
+                Delete user
+              </>
+            )}
+          </button>
+          <button
+            onClick={onClose}
+            disabled={isDeleting}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:border-slate-300 hover:text-slate-800"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
