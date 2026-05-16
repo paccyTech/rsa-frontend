@@ -1900,8 +1900,7 @@ export default function TasksPage() {
                       id="task-document-upload"
                       type="file"
                       className="hidden"
-                      onChange={handleRequestDocumentInput}
-                      disabled={!requestModalTask?.id}
+                      onChange={handleTaskFileChange}
                     />
                   </label>
 
